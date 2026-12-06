@@ -21,7 +21,7 @@ end with a question asking for it.
 # Default: the server's instructions reach the model, as in clients that pass MCP
 # `instructions` on. With --no-instructions the model sees only the tool descriptions and
 # tool results, as in clients that drop them: the server must then carry every rule.
-SYSTEM_PROMPT = INSTRUCTIONS + "\n" + EVAL_PROTOCOL + "Answer in the user's language.\n"
+SYSTEM_PROMPT = INSTRUCTIONS + "\n" + EVAL_PROTOCOL
 BARE_SYSTEM_PROMPT = EVAL_PROTOCOL
 
 

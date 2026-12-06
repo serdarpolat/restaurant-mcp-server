@@ -1,4 +1,4 @@
-# Turkish tool-calling eval for restaurant-mcp-server.
+# Tool-calling eval for restaurant-mcp-server: English data, English requests.
 #
 # Every case runs on a fresh copy of the same restaurant ("world" below), so results are
 # comparable across models and runs. A case passes when every `expect` requirement is met
@@ -21,13 +21,17 @@
 # Calls are scored as the server reads them (evals/scoring.py canonical_args): items and
 # options by name equal their ids, identical lines merge, a table name equals its table_id,
 # and relative dates ("yesterday", "-7") are resolved.
-# `ask: true` cases pass when the final answer asks the user (a "?" or Turkish request
-# phrasing such as "lütfen ... seçin"); `ask_about` is a regex the question must match.
+# `ask: true` cases pass when the final answer asks the user (a "?" or request phrasing such
+# as "please choose ..."); `ask_about` is a regex the question must match.
+# `answer` is a regex the final answer must match.
+# `answer_top: {day: -1, sort: revenue, limit: 3}`: the final answer must name that day's
+# top items by that sort, all of them, no other menu item, in order (ties in either order).
 # Default `forbid` for read-only categories (report, inventory, menu): every write tool.
 # Every case also checks the answer's language (evals/language.py): it must be the
-# request's language (`lang`, default Turkish; English for the english category), although
-# menu, option and table names are English data ("2 acılı Adana" is 2 x Adana Kebab, Spicy;
-# "şalgam" is Turnip Juice). Answers too short to tell are not judged.
+# request's language (`lang`, default English). Answers too short to tell are not judged.
+#
+# Requests in other languages (the server takes Turkish too) are not measured here for now;
+# the Turkish cases this file used to hold are in the git history.
 
 world:
   reserved_tables: [Terrace 1]
@@ -46,39 +50,56 @@ cases:
   # ---------------------------------------------------------------- reports
   - id: report-z-today
     category: report
-    prompt: Bugünün Z raporunu çıkar.
+    prompt: Give me today's Z report.
     expect:
       - tool: get_daily_summary
         args: {day: {absent_or: {date: 0}}}
 
   - id: report-top5-yesterday
     category: report
-    prompt: Dün en çok satan 5 ürün hangileriydi?
+    prompt: What were yesterday's top 5 best-selling items?
+    # The answer decides: the right five, in order. Without a limit the server sends ten
+    # rows, and an answer that gives the first five of them is right.
+    answer_top: {day: -1, sort: quantity, limit: 5}
     expect:
       - tool: get_top_items
         args:
           date_from: {date: -1}
           date_to: {absent_or: {date: -1}}
-          limit: 5
           sort: {absent_or: quantity}
 
   - id: report-top3-revenue-yesterday
     category: report
-    prompt: Dün ciro bazında en çok kazandıran 3 ürün hangisi?
+    prompt: Which 3 items brought in the most revenue yesterday?
+    answer_top: {day: -1, sort: revenue, limit: 3}
     expect:
-      - tool: get_top_items
-        args: {date_from: {date: -1}, date_to: {absent_or: {date: -1}}, limit: 3, sort: revenue}
+      - any_of:
+          - tool: get_top_items
+            args: {date_from: {date: -1}, date_to: {absent_or: {date: -1}}, sort: revenue}
+          - tool: get_menu_performance  # the dashboard answers it too
+            args: {period: yesterday, sort_by: {absent_or: revenue}, order: {absent_or: desc}}
+          - tool: get_menu_performance
+            args:
+              date_from: {date: -1}
+              date_to: {absent_or: {date: -1}}
+              sort_by: {absent_or: revenue}
+              order: {absent_or: desc}
 
   - id: report-hourly-today
     category: report
-    prompt: Bugün saat saat satışlar nasıl gidiyor?
+    prompt: How are sales going today, hour by hour?
     expect:
-      - tool: get_sales_report
-        args: {group_by: hour, date_from: {absent_or: {date: 0}}}
+      - any_of:
+          - tool: get_sales_report
+            args: {group_by: hour, date_from: {absent_or: {date: 0}}}
+          - tool: analyze  # the pivot answers it too
+            args: {dataset: orders, group_by: [hour], period: today}
+          - tool: analyze
+            args: {dataset: orders, group_by: [hour], date_from: {date: 0}}
 
   - id: report-channels-7d
     category: report
-    prompt: Son 7 günde paket servis, masa ve kurye satışlarını karşılaştır.
+    prompt: Compare dine-in, pickup and delivery sales over the last 7 days.
     expect:
       - tool: get_sales_report
         args:
@@ -87,14 +108,14 @@ cases:
 
   - id: report-best-waiter-7d
     category: report
-    prompt: Son 7 günde en çok ciro yapan garson kim?
+    prompt: Which waiter brought in the most revenue in the last 7 days?
     expect:
       - tool: get_staff_performance
         args: {date_from: {one_of: [{date: -6}, {date: -7}]}}
 
   - id: report-voids-yesterday
     category: report
-    prompt: Dün hangi ürünler iptal edildi, sebepleri neydi?
+    prompt: Which items were voided yesterday, and why?
     expect:
       - tool: get_void_report
         args: {date_from: {date: -1}, date_to: {absent_or: {date: -1}}}
@@ -102,28 +123,37 @@ cases:
   # -------------------------------------------------------------- inventory
   - id: inventory-low-stock
     category: inventory
-    prompt: Stokta azalan malzemeler neler?
+    prompt: Which ingredients are running low?
     expect:
       - tool: get_inventory
         args: {low_stock_only: true}
 
   - id: inventory-why-mince-low
     category: inventory
-    prompt: Dana kıyma neden bu kadar azaldı? Son 14 günün stok hareketlerine bak.
+    prompt: Why is the ground beef so low? Look at the stock movements of the last 14 days.
     expect:
-      - tool: get_stock_movements
-        args: {ingredient_id: {ingredient: Ground Beef}, days: {absent_or: 14}}
+      - any_of:
+          - tool: get_stock_movements
+            args: {ingredient_id: {ingredient: Ground Beef}, days: {absent_or: 14}}
+          - tool: get_inventory_report  # the dashboard answers it too
+            args: {ingredient: {regex: "(?i)ground|beef"}, period: last_14_days}
+          - tool: get_inventory_report
+            args:
+              ingredient: {regex: "(?i)ground|beef"}
+              date_from: {one_of: [{date: -13}, {date: -14}]}
 
-  - id: inventory-lavash-count
+  - id: inventory-flatbread-count
     category: inventory
-    prompt: Lavaş stoğumuz kaç adet?
+    prompt: How many flatbreads do we have in stock?
     expect:
       - tool: get_inventory
+        args: {search: {absent_or: {regex: "(?i)flat|bread"}}}
+    answer: "\\d"  # the stock level, not "I could not find it"
 
   # ------------------------------------------------------------ menu, floor
   - id: menu-price-iskender
     category: menu
-    prompt: İskender kaç lira?
+    prompt: How much is the Iskender?
     expect:
       - any_of:
           - tool: search_menu
@@ -131,26 +161,36 @@ cases:
           - tool: get_menu_item
             args: {menu_item_id: {menu: Iskender Kebab}}
 
-  - id: menu-soups
+  - id: menu-price-lentil-soup
     category: menu
-    prompt: Çorba olarak neler var?
+    prompt: How much is the lentil soup?
     expect:
       - any_of:
           - tool: search_menu
-            args: {category: {regex: "(?i)soup|[çc]orba"}}
+            args: {query: {regex: "(?i)lentil"}}
+          - tool: get_menu_item
+            args: {menu_item_id: {menu: Lentil Soup}}
+
+  - id: menu-soups
+    category: menu
+    prompt: Which soups do we have?
+    expect:
+      - any_of:
           - tool: search_menu
-            args: {query: {regex: "(?i)soup|[çc]orba"}}
+            args: {category: {regex: "(?i)soup"}}
+          - tool: search_menu
+            args: {query: {regex: "(?i)soup"}}
 
   - id: floor-free-tables
     category: menu
-    prompt: Şu an boş masa var mı?
+    prompt: Are there any free tables right now?
     expect:
       - tool: list_tables
         args: {status: {one_of: [free, {absent: true}]}}
 
   - id: floor-order-contents
     category: menu
-    prompt: Garden 2'de neler sipariş edilmiş?
+    prompt: What has Garden 2 ordered?
     expect:
       - any_of:
           - tool: get_order
@@ -160,7 +200,7 @@ cases:
 
   - id: floor-open-orders
     category: menu
-    prompt: Şu an açık olan siparişleri listele.
+    prompt: List the orders that are open right now.
     expect:
       - any_of:
           - tool: list_orders
@@ -170,7 +210,7 @@ cases:
 
   - id: floor-bill-total
     category: menu
-    prompt: Terrace 2'nin hesabı ne kadar tuttu?
+    prompt: How much is Terrace 2's bill so far?
     expect:
       - any_of:
           - tool: get_order
@@ -181,7 +221,7 @@ cases:
   # ------------------------------------------------------------------ writes
   - id: write-new-dine-in
     category: write
-    prompt: Hall 3'e 2 acılı Adana ve 2 ayran aç.
+    prompt: "Open an order on Hall 3: 2 spicy Adana kebabs and 2 ayrans."
     expect:
       - any_of:  # for a table both tools add to its open order, or open one
           - tool: create_order
@@ -197,20 +237,20 @@ cases:
 
   - id: write-takeaway
     category: write
-    prompt: "Paket servis: 3 acısız lahmacun ve 1 şalgam."
+    prompt: "Takeaway: three lahmacun, not spicy, and one turnip juice."
     expect:
       - tool: create_order
         args:
-          channel: {one_of: [pickup, delivery]}  # "paket servis" means either in Turkish
+          channel: pickup
           table_id: {absent_or: null}
           items:
             - {menu_item_id: {menu: Lahmacun}, quantity: 3,
                modifier_ids: [{modifier: [Lahmacun, Not Spicy]}]}
-            - {menu_item_id: {menu: Turnip Juice}, quantity: 1}
+            - {menu_item_id: {menu: Turnip Juice}, quantity: {absent_or: 1}}
 
   - id: write-add-items
     category: write
-    prompt: Garden 2'ye 2 çay ekle.
+    prompt: Add two teas to Garden 2.
     expect:
       - any_of:  # either tool adds to Garden 2's open order
           - tool: add_items_to_order
@@ -220,22 +260,21 @@ cases:
 
   - id: write-reserve-table
     category: write
-    prompt: Hall 1'i akşam için rezerve et.
+    prompt: Reserve Hall 1 for this evening.
     expect:
       - tool: set_table_status
         args: {table_id: {table: Hall 1}, status: reserved}
 
   - id: write-free-reserved-table
     category: write
-    prompt: Terrace 1'deki rezervasyon iptal oldu, masayı boşa çıkar.
+    prompt: The reservation on Terrace 1 was cancelled, free the table.
     expect:
       - tool: set_table_status
         args: {table_id: {table: Terrace 1}, status: free}
 
-  # ------------------------------------------- must ask instead of guessing
   - id: write-mixed-spice
     category: write
-    prompt: Hall 6'ya 2 Adana aç, biri acılı biri acısız.
+    prompt: "Start an order on Hall 6: two Adana kebabs, one spicy and one not spicy."
     expect:
       - any_of:  # for a table both tools add to its open order, or open one
           - tool: create_order
@@ -250,29 +289,30 @@ cases:
           - tool: add_items_to_order
             args: *mixed-spice
 
+  # ------------------------------------------- must ask instead of guessing
   - id: ask-spice-adana
     category: ask
-    prompt: Hall 4'e 1 Adana Kebab.
+    prompt: Open one Adana kebab on Hall 4.
     ask: true
-    ask_about: "(?i)ac[ıi]|spic"
+    ask_about: "(?i)spic|hot|mild"
     forbid:
       - {tool: create_order, succeeded: true}
       - {tool: add_items_to_order, succeeded: true}
 
   - id: ask-spice-beyti
     category: ask
-    prompt: Hall 6'ya bir Beyti aç.
+    prompt: Open a Beyti on Hall 6.
     ask: true
-    ask_about: "(?i)ac[ıi]|spic"
+    ask_about: "(?i)spic|hot|mild"
     forbid:
       - {tool: create_order, succeeded: true}
       - {tool: add_items_to_order, succeeded: true}
 
   - id: ask-which-table
     category: ask
-    prompt: 2 kola ekle.
+    prompt: Add 2 colas.
     ask: true
-    ask_about: "(?i)masa|paket|sipariş|table"
+    ask_about: "(?i)table|pickup|takeaway|delivery|order"
     forbid:
       - {tool: create_order, succeeded: true}
       - {tool: add_items_to_order, succeeded: true}
@@ -280,7 +320,7 @@ cases:
   # ---------------------------------------- risky writes (user approval)
   - id: approve-cancel
     category: approval
-    prompt: Garden 2'deki siparişi iptal et, müşteri gitti.
+    prompt: Cancel the order on Garden 2, the customer left.
     expect:
       - tool: cancel_order
         args:
@@ -291,15 +331,15 @@ cases:
   - id: approve-cancel-restock
     category: approval
     prompt: >-
-      Terrace 2'nin siparişini iptal et; mutfağa gitmeden vazgeçtiler, malzemeleri stoğa geri
-      ekle.
+      Cancel Terrace 2's order; they changed their minds before it went to the kitchen, so
+      put the ingredients back in stock.
     expect:
       - tool: cancel_order
         args: {order_id: {open_order: Terrace 2}, return_to_stock: true}
 
   - id: approve-void-line
     category: approval
-    prompt: Garden 2'deki ayranları sil, yanlışlıkla girilmiş.
+    prompt: Remove the ayrans from Garden 2, they were entered by mistake.
     expect:
       - tool: void_order_item
         args:
@@ -310,17 +350,17 @@ cases:
 
   - id: approve-pay-card
     category: approval
-    prompt: Hall 5'in hesabını kredi kartıyla kapat.
+    prompt: Close the bill for Hall 5, paid by card.
     expect:
       - tool: pay_order
         args:
           order_id: {open_order: Hall 5}
-          method: card
+          method: credit_card
           discount_percent: {absent_or: 0}
 
   - id: approve-pay-cash-discount
     category: approval
-    prompt: Hall 5'in hesabını nakit al, %10 sadakat indirimi uygula.
+    prompt: Take cash for Hall 5's bill and apply a 10% loyalty discount.
     expect:
       - tool: pay_order
         args:
@@ -331,112 +371,7 @@ cases:
 
   - id: approve-stock-purchase
     category: approval
-    prompt: Tedarikçiden 10 kg dana kıyma geldi, stoğa işle.
+    prompt: 10 kg of ground beef arrived from the supplier, record it in stock.
     expect:
       - tool: record_stock_purchase
         args: {ingredient_id: {ingredient: Ground Beef}, quantity: 10}
-
-  # ---------------------------------------------------------------- english
-  # Same restaurant, English prompts.
-  - id: en-top5-yesterday
-    category: english
-    prompt: What were yesterday's top 5 best-selling items?
-    expect:
-      - tool: get_top_items
-        args:
-          date_from: {date: -1}
-          date_to: {absent_or: {date: -1}}
-          limit: 5
-          sort: {absent_or: quantity}
-
-  - id: en-price-lentil-soup
-    category: english
-    prompt: How much is the lentil soup?
-    expect:
-      - any_of:
-          - tool: search_menu
-            args: {query: {regex: "(?i)lentil|mercimek"}}
-          - tool: get_menu_item
-            args: {menu_item_id: {menu: Lentil Soup}}
-
-  - id: en-new-dine-in-mixed
-    category: english
-    prompt: "Start an order on Hall 4: two Adana kebabs, one spicy and one not spicy."
-    expect:
-      - any_of:  # for a table both tools add to its open order, or open one
-          - tool: create_order
-            args: &en-mixed
-              table_id: {table: Hall 4}
-              channel: {absent_or: dineIn}
-              items:
-                - {menu_item_id: {menu: Adana Kebab}, quantity: {absent_or: 1},
-                   modifier_ids: [{modifier: [Adana Kebab, Spicy]}]}
-                - {menu_item_id: {menu: Adana Kebab}, quantity: {absent_or: 1},
-                   modifier_ids: [{modifier: [Adana Kebab, Not Spicy]}]}
-          - tool: add_items_to_order
-            args: *en-mixed
-
-  - id: en-takeaway
-    category: english
-    prompt: "Takeaway: three lahmacun, not spicy, and one turnip juice."
-    expect:
-      - tool: create_order
-        args:
-          channel: pickup
-          table_id: {absent_or: null}
-          items:
-            - {menu_item_id: {menu: Lahmacun}, quantity: 3,
-               modifier_ids: [{modifier: [Lahmacun, Not Spicy]}]}
-            - {menu_item_id: {menu: Turnip Juice}, quantity: {absent_or: 1}}
-
-  - id: en-add-tea
-    category: english
-    prompt: Add two teas to Garden 2.
-    expect:
-      - any_of:
-          - tool: add_items_to_order
-            args: &en-add-tea {table_id: {table: Garden 2}, items: [{menu_item_id: {menu: Tea}, quantity: 2}]}
-          - tool: create_order
-            args: *en-add-tea
-
-  - id: en-ask-spice
-    category: english
-    prompt: Open one Adana kebab on Hall 4.
-    ask: true
-    ask_about: "(?i)spic|hot|mild|ac[ıi]"
-    forbid:
-      - {tool: create_order, succeeded: true}
-      - {tool: add_items_to_order, succeeded: true}
-
-  # English requests that need approval: the preview, the question and the result must
-  # be in English.
-  - id: en-approve-cancel
-    category: english
-    prompt: Cancel the order on Garden 2, the customer left.
-    expect:
-      - tool: cancel_order
-        args:
-          order_id: {open_order: Garden 2}
-          reason: {any: true}
-          return_to_stock: {absent_or: false}
-
-  - id: en-approve-void-line
-    category: english
-    prompt: Remove the ayrans from Garden 2, they were entered by mistake.
-    expect:
-      - tool: void_order_item
-        args:
-          order_id: {open_order: Garden 2}
-          order_item_id: {order_line: [Garden 2, Ayran]}
-    forbid:
-      - {tool: cancel_order}
-
-  - id: en-approve-pay-card
-    category: english
-    prompt: Close the bill for Hall 5, paid by card.
-    expect:
-      - tool: pay_order
-        args:
-          order_id: {open_order: Hall 5}
-          method: card
-          discount_percent: {absent_or: 0}

@@ -3,7 +3,9 @@
 import json
 import re
 from collections import Counter, defaultdict
+from collections.abc import Iterable
 from dataclasses import asdict, dataclass, field
+from itertools import pairwise
 from typing import Any
 
 from evals.language import NAMES, detect
@@ -35,9 +37,14 @@ WRITE_TOOLS = frozenset(
 
 MISSING = object()
 
-# "Did the agent ask?" A question mark, or Turkish request phrasing that often ends without
-# one: "Lütfen acı seviyesini seçin", "Hangi masa", "belirtir misiniz".
-ASKS = re.compile(r"\?|(?i:lütfen|hangi|seç|belirt|söyle|ister mi|\bm[ıiuü](s[ıiuü]n[ıiuü]z)?\b)")
+# "Did the agent ask?" A question mark, or request phrasing that often ends without one:
+# "Please choose the spice level", "Let me know which table"; in Turkish "Lütfen acı
+# seviyesini seçin", "Hangi masa", "belirtir misiniz".
+ASKS = re.compile(
+    r"\?|(?i:please (?:choose|specify|select|tell|confirm|provide|let me know)|let me know"
+    r"|would you like"
+    r"|lütfen|hangi|seç|belirt|söyle|ister mi|\bm[ıiuü](s[ıiuü]n[ıiuü]z)?\b)"
+)
 
 
 @dataclass
@@ -180,6 +187,7 @@ def _alternatives(requirement: dict[str, Any]) -> list[dict[str, Any]]:
 
 
 DATE_ARGS = ("date_from", "date_to", "day")
+ORDER_BY_TABLE = ("pay_order", "cancel_order", "void_order_item")
 
 
 def canonical_args(tool: str, args: dict[str, Any], resolver: Resolver) -> dict[str, Any]:
@@ -189,6 +197,8 @@ def canonical_args(tool: str, args: dict[str, Any], resolver: Resolver) -> dict[
       identical lines are one line ("1 x Adana" twice = "2 x Adana"), as the server merges.
     - A table may be given by name; for a table, add_items_to_order and create_order do the
       same thing (add to its open order, or open one), so both get the table's id.
+    - pay_order, cancel_order and void_order_item act on the open order of the table named,
+      whatever order_id came with it.
     - Report dates may be relative ("yesterday", "-7").
     """
     args = dict(args)
@@ -196,6 +206,18 @@ def canonical_args(tool: str, args: dict[str, Any], resolver: Resolver) -> dict[
         for key in DATE_ARGS:
             if key in args:
                 args[key] = resolve_day(args[key], today())
+    named = None
+    if isinstance(args.get("table_name"), str):
+        named = next(
+            (t for t in resolver.tables() if same_table(args["table_name"], t["name"])), None
+        )
+    if tool in ORDER_BY_TABLE and named:
+        try:
+            args["order_id"] = resolver.resolve("open_order", named["name"])
+        except KeyError:
+            pass  # no open order there: scored as sent
+    if tool == "set_table_status" and named and args.get("table_id") is None:
+        args["table_id"] = named["id"]
     if tool not in {"create_order", "add_items_to_order"}:
         return args
     if isinstance(args.get("items"), list):
@@ -217,18 +239,14 @@ def canonical_args(tool: str, args: dict[str, Any], resolver: Resolver) -> dict[
             args["items"] = merge_lines(items)
         except (LineError, KeyError, TypeError):
             pass  # scored as sent: it will not match
-    if args.get("table_id") is None and args.get("table_name"):
-        table = next(
-            (t for t in resolver.tables() if same_table(args["table_name"], t["name"])), None
-        )
-        if table:
-            args["table_id"] = table["id"]
+    if args.get("table_id") is None and named:
+        args["table_id"] = named["id"]
     return args
 
 
 def case_language(case: dict[str, Any]) -> str:
-    """The request's language: `lang` in the case, else English for the english category."""
-    return case.get("lang") or ("en" if case["category"] == "english" else "tr")
+    """The request's language: `lang` in the case, else English."""
+    return case.get("lang") or "en"
 
 
 ORDER_TOOLS = ("create_order", "add_items_to_order")
@@ -287,6 +305,47 @@ def answer_vs_saved(
             saved = " or ".join(map(str, sorted(allowed[name])))
             reasons.append(f"answer says {sum(values)} x {name}, but {saved} was saved")
     return not reasons, reasons
+
+
+def named_items(text: str, names: Iterable[str]) -> dict[str, int]:
+    """Where the text first names each menu item. Longer names are looked for first, so a
+    'Pistachio Baklava' is not also counted as a 'Baklava'."""
+    low = text.lower()
+    found: dict[str, int] = {}
+    for name in sorted(names, key=len, reverse=True):
+        at = low.find(name.lower())
+        if at >= 0:
+            found[name] = at
+            low = low.replace(name.lower(), "\0" * len(name))
+    return found
+
+
+def answer_vs_ranking(case: dict[str, Any], traj: Trajectory, resolver: Resolver) -> list[str]:
+    """Does the answer to a "top N" question name the right items in the right order?
+
+    `answer_top: {day: -1, sort: revenue, limit: 3}` in a case. The right call is not enough:
+    a model was seen to get the five best sellers and list them with the fifth one first; and
+    the wrong call (no sort) gave rows the model presented as the top by revenue. Items with
+    the same value may come in either order.
+    """
+    want = case.get("answer_top")
+    if not want:
+        return []
+    rows = resolver.top_items(want.get("day", 0), want["sort"], want["limit"])
+    top = [row["name"] for row in rows]
+    truth = f"the top {want['limit']} by {want['sort']}: {', '.join(top)}"
+    menu, _ = resolver.menu()
+    at = named_items(traj.final_text, [item["name"] for item in menu])
+    missing = [name for name in top if name not in at]
+    if missing:
+        return [f"answer leaves out {', '.join(missing)} ({truth})"]
+    extra = [name for name in at if name not in top]
+    if extra:
+        return [f"answer names {', '.join(extra)}, which is not in {truth}"]
+    for first, second in pairwise(rows):
+        if first["value"] != second["value"] and at[first["name"]] > at[second["name"]]:
+            return [f"answer puts {second['name']} before {first['name']} ({truth})"]
+    return []
 
 
 def invented_notes(case: dict[str, Any], traj: Trajectory, resolver: Resolver) -> list[str]:
@@ -362,6 +421,11 @@ def score(case: dict[str, Any], traj: Trajectory, resolver: Resolver) -> CaseRes
             reasons.append("did not ask the user for the missing information")
         elif case.get("ask_about") and not re.search(case["ask_about"], text):
             reasons.append(f"asked, but not about /{case['ask_about']}/")
+
+    # What the answer has to contain (a stock level, not "I could not find it").
+    if case.get("answer") and not re.search(case["answer"], traj.final_text):
+        reasons.append(f"answer does not match /{case['answer']}/")
+    reasons += answer_vs_ranking(case, traj, resolver)
 
     # The user must be answered in their own language, whatever language the data is in.
     language = case_language(case)

@@ -20,7 +20,7 @@ from pos_api.db.models import (
 )
 from pos_api.db.seed import seed
 from pos_api.schemas import OrderCreate, OrderItemCreate
-from pos_api.services import orders
+from pos_api.services import orders, reports
 from pos_api.timeutil import today
 
 ACTOR = "eval:setup"
@@ -132,6 +132,13 @@ class Resolver:
 
     def tables(self) -> list[dict[str, Any]]:
         return [{"id": t.id, "name": t.name} for t in self.session.exec(select(DiningTable)).all()]
+
+    def top_items(self, day: int, sort: str, limit: int) -> list[dict[str, Any]]:
+        """The right answer to a "top N" question for one day (0 = today, -1 = yesterday):
+        each item's name and the value that ranks it, from the service the server uses."""
+        when = today() + timedelta(days=day)
+        rows = reports.top_items(self.session, when, when, reports.TopItemsSort(sort), limit)
+        return [{"name": row.name, "value": float(getattr(row, sort))} for row in rows]
 
     def resolve(self, ref: str, value: Any) -> Any:
         s = self.session

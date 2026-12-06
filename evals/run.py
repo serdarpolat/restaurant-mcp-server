@@ -1,4 +1,4 @@
-"""Run the Turkish tool-calling eval.
+"""Run the tool-calling eval.
 
     uv sync --extra eval
 
@@ -39,7 +39,7 @@ from evals.world import Resolver, build_world, sqlite_engine
 
 EVALS_DIR = Path(__file__).parent
 CASES_FILE = EVALS_DIR / "cases.yaml"
-CATEGORY_ORDER = ["report", "inventory", "menu", "write", "ask", "approval", "english"]
+CATEGORY_ORDER = ["report", "inventory", "menu", "write", "ask", "approval"]
 
 # Errors that will fail every case the same way: stop instead of burning through the list.
 FATAL_ERRORS = {
@@ -51,10 +51,10 @@ FATAL_ERRORS = {
     "HTTP 401": "The API key was rejected. Check the key in .env.",
     "HTTP 404": "Unknown model or endpoint. Check --model (try --list-models).",
     "ConnectError": "Cannot reach the model server. In LM Studio: Developer tab > Start Server.",
-    "context length": "The model's context window is too small for 20 tools. Reload it in "
-    "LM Studio with a context length of at least 16384.",
-    "n_keep": "The model's context window is too small for 20 tools. Reload it in LM Studio "
-    "with a context length of at least 16384.",
+    "context length": "The model's context window is too small for the tool definitions. "
+    "Reload it in LM Studio with a context length of at least 32768.",
+    "n_keep": "The model's context window is too small for the tool definitions. Reload it "
+    "in LM Studio with a context length of at least 32768.",
 }
 
 
@@ -259,7 +259,7 @@ def make_agent(args: argparse.Namespace) -> Agent:
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Turkish tool-calling eval.")
+    parser = argparse.ArgumentParser(description="Tool-calling eval.")
     parser.add_argument(
         "--provider", default="anthropic", choices=["anthropic", *PROVIDERS, "openai"]
     )

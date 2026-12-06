@@ -50,21 +50,16 @@ INSTRUCTIONS = """\
 POS of a kebab restaurant. Menu, option and table names are data in English; staff may
 write in any language.
 
-- Answer in the language of the user's LATEST message:
-  English -> English, Türkçe -> Türkçe, Deutsch -> Deutsch.
-  Keep menu and table names as they are; the sentences around them are in the user's
-  language. Write tools take user_message (the user's latest message, word for word)
-  and answer in its language. Reports and get_order take it too (optional there,
-  because they return data for you to describe, not a sentence to copy) - pass it,
-  especially when you are about to answer in a different language than earlier in
-  this chat.
+- Write tools take user_message: the user's latest message, copied word for word.
+  Reports and get_order take it too (optional). Keep menu and table names as they are.
 - Dates: "yesterday" -> date_from='yesterday' (one date = that day only); "today" ->
   'today'; "last 7 days" -> date_from='-7', date_to='today'. Never compute a year yourself.
   Money is TRY, times are local.
 - Never guess or reuse ids: look them up in this turn. Tables are passed by name
   (table_name, e.g. 'Garden 2'), order lines by item name with options by name
   ({"name": "Lahmacun", "quantity": 3, "options": ["not spicy"]}). A table's order:
-  get_order(table_name=...).
+  get_order(table_name=...). To pay, cancel or void for a table, pass table_name to
+  pay_order, cancel_order or void_order_item: no order id is needed.
 - Ordering for a table: create_order or add_items_to_order with the table the user named.
   The server adds to that table's open order or opens one. Never use another table.
   Pickup and delivery have no table.
@@ -107,19 +102,18 @@ Date = Annotated[
         "Omit both dates = today only; one date = that day only."
     ),
 ]
-OrderId = Annotated[
-    int,
+OrderOfTable = Annotated[
+    str | None,
     Field(
-        description="Order id. For a table's open order use list_tables.open_order_id (not table_id)."
+        description="The table the user named, e.g. 'Garden 2': the call is about that table's "
+        "open order. Use this for a table; no order id is needed."
     ),
 ]
-TableId = Annotated[
-    int, Field(description="table_id from list_tables (not the number in its name).")
-]
-TableName = Annotated[
-    str,
+OrderId = Annotated[
+    int | None,
     Field(
-        description="The table's name as the user said it, e.g. 'Teras 1'. Checked against table_id."
+        description="Only for pickup and delivery orders, which have no table: the id from "
+        "list_orders(status='open'). Never a table_id, never a guess. Ignored with table_name."
     ),
 ]
 IngredientId = Annotated[
@@ -570,7 +564,12 @@ async def get_menu_item(menu_item_id: int) -> dict[str, Any]:
 async def list_tables(
     status: Literal["free", "occupied", "reserved"] | None = None,
 ) -> list[dict[str, Any]]:
-    """Tables (table_id, name, area, capacity, status) and the open_order_id if occupied."""
+    """Tables (table_id, name, area, capacity, status) and the open_order_id if occupied.
+
+    With status only the tables in that state are listed: a table that is missing from
+    status='free' is occupied or reserved, it still exists. To look one table up, call
+    without status.
+    """
     return _rename_id(await api.get("/tables", status=status), "table_id")
 
 
@@ -653,7 +652,14 @@ async def get_sales_report(
 async def get_top_items(
     date_from: Date = None,
     date_to: Date = None,
-    sort: Literal["quantity", "revenue"] = "quantity",
+    sort: Annotated[
+        Literal["quantity", "revenue"],
+        Field(
+            description="What the ranking counts. quantity: 'best-selling', 'top sellers', "
+            "'most sold', 'most popular', a plain 'top 5'. revenue: only when the user asks "
+            "about money: 'most revenue', 'earned the most', 'brought in the most money'."
+        ),
+    ] = "quantity",
     category: Category = None,
     limit: Annotated[
         int, Field(ge=1, le=50, description="How many the user asked for: 'top 5' = 5.")
@@ -664,7 +670,8 @@ async def get_top_items(
     ] = "desc",
     user_message: UserMessageOptional = None,
 ) -> dict[str, Any]:
-    """Best- or worst-selling menu items in a date range, by quantity or revenue."""
+    """Menu items ranked by units sold (sort='quantity') or by revenue (sort='revenue') in a
+    date range, best first (worst first with order='asc'). The rows are already ranked."""
     date_from, date_to = _dates(date_from, date_to)
     items = await api.get(
         "/reports/top-items",
@@ -675,7 +682,17 @@ async def get_top_items(
         limit=limit,
         order=order,
     )
-    return _language_hint({"period": _period(date_from, date_to), "items": items}, user_message)
+    # The rows carry a quantity and a revenue each, so say which one ranks them: a model that
+    # left sort out for "most revenue" got the best sellers and presented them as the answer.
+    counted, other = ("units sold", "revenue") if sort == "quantity" else ("revenue", "quantity")
+    data = {
+        "period": _period(date_from, date_to),
+        "ranked_by": f"{counted}, {'highest' if order == 'desc' else 'lowest'} first. "
+        f"Answer in this order. A question about {'revenue' if sort == 'quantity' else 'units sold'}"
+        f" needs sort='{other}'.",
+        "items": [{"rank": n, **row} for n, row in enumerate(items, 1)],
+    }
+    return _language_hint(data, user_message)
 
 
 @mcp.tool(annotations=READ)
@@ -1143,10 +1160,31 @@ async def _check_order_table_said(user_message: str, order: dict[str, Any]) -> N
     said = table_from_message(user_message, [t["name"] for t in tables])
     if said and not same_table(said, order["table"] or ""):
         raise _refuse(
-            f"The user said '{said}', but order #{order['id']} is on {_where(order)}. Check "
-            "you have the right order_id (list_tables.open_order_id, or "
-            "get_order(table_name=...))."
+            f"The user said '{said}', but order #{order['id']} is on {_where(order)}. Pass "
+            f"table_name='{said}' instead of an order id."
         )
+
+
+async def _order_id(order_id: int | None, table_name: str | None, user_message: str) -> int:
+    """The order a cancel/void/pay call is about: the open order of the table the user
+    named, or an id for a pickup or delivery order.
+
+    The table wins over an order_id sent with it. Small models asked for an order id
+    invented one (123, 1234567890) or looked for the table among the free ones and told
+    the user it did not exist; the table's name is what the user said, and the server can
+    find its order itself.
+    """
+    if table_name and table_name.strip() and _norm(table_name) not in _NO_TABLE:
+        table = await _table_by_name(table_name, user_message)
+        if not table["open_order_id"]:
+            raise _refuse(f"{table['name']} has no open order (the table is {table['status']}).")
+        return table["open_order_id"]
+    if order_id is None:
+        raise _refuse(
+            "Pass table_name: the table the user named, e.g. 'Garden 2'. For a pickup or "
+            "delivery order pass its order_id from list_orders(status='open')."
+        )
+    return order_id
 
 
 TableName = Annotated[
@@ -1284,7 +1322,11 @@ async def add_items_to_order(
             await _table_by_name(table_name, user_message), await _lines(items, user_message)
         )
     if order_id is None:
-        raise _refuse("For pickup/delivery pass order_id (list_orders(status='open')).")
+        raise _refuse(
+            "To open a NEW pickup or delivery order use create_order(channel='pickup' or "
+            "'delivery'). To add to an existing one, pass its order_id "
+            "(list_orders(status='open'))."
+        )
     order = await api.get(f"/orders/{order_id}")
     if order["status"] != "open" or order["table"] is not None:
         raise _refuse(
@@ -1304,19 +1346,26 @@ async def add_items_to_order(
 
 @mcp.tool(annotations=WRITE)
 async def set_table_status(
-    table_id: TableId,
-    table_name: TableName,
+    table_name: Annotated[
+        str, Field(description="The table's name as the user said it, e.g. 'Terrace 1'.")
+    ],
     status: Literal["free", "reserved"],
     user_message: UserMessage,
+    table_id: Annotated[
+        int | None, Field(description="Optional; checked against table_name.")
+    ] = None,
     reply_language: ReplyLanguage = None,
 ) -> dict[str, Any]:
     """Mark a table without an open order as free or reserved.
 
-    table_id comes from list_tables; table_name is the name the user said. Only the status
-    is stored: there is no reservation time or guest name.
+    Pass the table's name as the user said it; no id is needed. Only the status is stored:
+    there is no reservation time or guest name.
     """
     i18n.use(user_message, reply_language)
-    await _checked_table(table_id, table_name)
+    if table_id is None:
+        table_id = (await _table_by_name(table_name, user_message))["id"]
+    else:
+        await _checked_table(table_id, table_name)
     table = await api.patch(f"/tables/{table_id}", {"status": status})
     summary = i18n.t("table_status", table=table["name"], status=i18n.t(f"status_{status}"))
     return _result(summary, table)
@@ -1401,7 +1450,7 @@ def _open_order(order: dict[str, Any]) -> None:
     if order["status"] != "open":
         raise _refuse(
             f"Order #{order['id']} ({_where(order)}) is {order['status']}; only open orders "
-            "can change. For a table's current order use list_tables.open_order_id."
+            "can change. For a table's current order pass table_name instead of an order id."
         )
 
 
@@ -1435,7 +1484,8 @@ def approval_tool(annotations: ToolAnnotations):
 
 async def approve_void(
     ctx: Context,
-    order_id: int,
+    order_id: int | None,
+    table_name: str | None,
     order_item_id: int,
     reason: str,
     return_to_stock: bool,
@@ -1445,6 +1495,7 @@ async def approve_void(
     reply_language: str | None,
 ) -> Elicit[Approval] | Gate:
     i18n.use(user_message, reply_language)
+    order_id = await _order_id(order_id, table_name, user_message)
     order = await api.get(f"/orders/{order_id}")
     _open_order(order)
     await _check_order_table_said(user_message, order)
@@ -1470,13 +1521,14 @@ async def approve_void(
 
 @approval_tool(DESTRUCTIVE)
 async def void_order_item(
-    order_id: OrderId,
     order_item_id: Annotated[int, Field(description="Line id from get_order (not menu id).")],
     reason: Annotated[
         str, Field(min_length=1, description="Why it is voided, e.g. 'Müşteri vazgeçti'.")
     ],
     user_message: UserMessage,
     approval: Annotated[ElicitationResult[Approval], Resolve(approve_void)],
+    table_name: OrderOfTable = None,
+    order_id: OrderId = None,
     return_to_stock: ReturnToStock = False,
     confirmation_token: ConfirmToken = None,
     user_reply: UserReply = None,
@@ -1484,11 +1536,13 @@ async def void_order_item(
 ) -> dict[str, Any]:
     """Void (cancel) one line of an open order. Requires user approval.
 
-    order_item_id is the line id from get_order(table_name=...).
+    Pass the table the user named as table_name; order_item_id is the line id from
+    get_order(table_name=...).
     """
     i18n.use(user_message, reply_language)
     if (response := blocked(approval)) is not None:
         return response
+    order_id = await _order_id(order_id, table_name, user_message)
     order = await api.post(
         f"/orders/{order_id}/items/{order_item_id}/void",
         {"reason": reason, "return_to_stock": return_to_stock},
@@ -1506,7 +1560,8 @@ async def void_order_item(
 
 async def approve_cancel(
     ctx: Context,
-    order_id: int,
+    order_id: int | None,
+    table_name: str | None,
     reason: str,
     return_to_stock: bool,
     confirmation_token: str | None,
@@ -1515,6 +1570,7 @@ async def approve_cancel(
     reply_language: str | None,
 ) -> Elicit[Approval] | Gate:
     i18n.use(user_message, reply_language)
+    order_id = await _order_id(order_id, table_name, user_message)
     order = await api.get(f"/orders/{order_id}")
     _open_order(order)
     await _check_order_table_said(user_message, order)
@@ -1532,10 +1588,11 @@ async def approve_cancel(
 
 @approval_tool(DESTRUCTIVE)
 async def cancel_order(
-    order_id: OrderId,
     reason: Annotated[str, Field(min_length=1, description="Why, e.g. 'Müşteri vazgeçti'.")],
     user_message: UserMessage,
     approval: Annotated[ElicitationResult[Approval], Resolve(approve_cancel)],
+    table_name: OrderOfTable = None,
+    order_id: OrderId = None,
     return_to_stock: ReturnToStock = False,
     confirmation_token: ConfirmToken = None,
     user_reply: UserReply = None,
@@ -1543,11 +1600,13 @@ async def cancel_order(
 ) -> dict[str, Any]:
     """Cancel a whole open order and free its table. Requires user approval.
 
-    The reason is the user's own words; if they gave none, ask - never make one up.
+    Pass the table the user named as table_name. The reason is the user's own words; if
+    they gave none, ask - never make one up.
     """
     i18n.use(user_message, reply_language)
     if (response := blocked(approval)) is not None:
         return response
+    order_id = await _order_id(order_id, table_name, user_message)
     order = await api.post(
         f"/orders/{order_id}/cancel", {"reason": reason, "return_to_stock": return_to_stock}
     )
@@ -1558,7 +1617,8 @@ async def cancel_order(
 
 async def approve_payment(
     ctx: Context,
-    order_id: int,
+    order_id: int | None,
+    table_name: str | None,
     method: str,
     discount_percent: float,
     discount_reason: str | None,
@@ -1569,11 +1629,16 @@ async def approve_payment(
     reply_language: str | None,
 ) -> Elicit[Approval] | Gate:
     i18n.use(user_message, reply_language)
+    order_id = await _order_id(order_id, table_name, user_message)
     order = await api.get(f"/orders/{order_id}")
     _open_order(order)
     await _check_order_table_said(user_message, order)
     if discount_percent and not (discount_reason or "").strip():
-        raise _refuse("A discount needs discount_reason. Ask the user why, then call again.")
+        raise _refuse(
+            "A discount needs discount_reason: the reason the user gave, in their words "
+            "('a 10% loyalty discount' -> 'loyalty'). If their message gives one, call again "
+            "with it; only if it gives none, ask the user why."
+        )
     due = order["subtotal"] * (1 - discount_percent / 100)
     preview = i18n.t(
         "pay_preview",
@@ -1599,7 +1664,6 @@ async def approve_payment(
 
 @approval_tool(DESTRUCTIVE)
 async def pay_order(
-    order_id: OrderId,
     method: Annotated[
         Literal["cash", "credit_card", "meal_voucher", "apple_pay", "google_pay"],
         Field(
@@ -1609,8 +1673,16 @@ async def pay_order(
     ],
     user_message: UserMessage,
     approval: Annotated[ElicitationResult[Approval], Resolve(approve_payment)],
+    table_name: OrderOfTable = None,
+    order_id: OrderId = None,
     discount_percent: Annotated[float, Field(ge=0, le=50)] = 0,
-    discount_reason: Annotated[str | None, Field(description="Required with a discount.")] = None,
+    discount_reason: Annotated[
+        str | None,
+        Field(
+            description="Required with a discount: the reason in the user's words, e.g. "
+            "'loyalty' for 'a 10% loyalty discount'. Ask only if they gave none."
+        ),
+    ] = None,
     tip: Annotated[
         float,
         Field(ge=0, description="Tip on top of the bill. Only an amount the user said."),
@@ -1621,11 +1693,12 @@ async def pay_order(
 ) -> dict[str, Any]:
     """Take payment for an open order and close it (frees the table). Requires user approval.
 
-    For a table's bill, order_id is list_tables' open_order_id (or get_order(table_name=...)).
+    For a table's bill pass the table the user named as table_name.
     """
     i18n.use(user_message, reply_language)
     if (response := blocked(approval)) is not None:
         return response
+    order_id = await _order_id(order_id, table_name, user_message)
     order = await api.post(
         f"/orders/{order_id}/pay",
         {

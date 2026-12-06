@@ -204,10 +204,46 @@ async def test_instructions_and_parameter_hints_reach_the_model(pos_api):
         tools = {t.name: t for t in (await client.list_tools()).tools}
     props = tools["get_stock_movements"].input_schema["properties"]
     assert "get_inventory" in props["ingredient_id"]["description"]
-    assert (
-        "list_tables"
-        in tools["set_table_status"].input_schema["properties"]["table_id"]["description"]
-    )
+    # a table is passed by the name the user said; no tool makes the model look up an id
+    assert tools["set_table_status"].input_schema["required"] == [
+        "table_name",
+        "status",
+        "user_message",
+    ]
+    for name in ("pay_order", "cancel_order", "void_order_item"):
+        schema = tools[name].input_schema
+        assert "order_id" not in schema["required"] and "table_name" not in schema["required"]
+        assert "the user named" in schema["properties"]["table_name"]["description"]
+        assert "pickup and delivery" in schema["properties"]["order_id"]["description"]
+    assert "still exists" in tools["list_tables"].description
+    # gpt-oss-20b sent '10% loyalty discount' without the reason, three times of three
+    reason = tools["pay_order"].input_schema["properties"]["discount_reason"]
+    assert "loyalty" in reason["description"]
+    # magistral-small left sort out for "brought in the most revenue", half of the time
+    sort = tools["get_top_items"].input_schema["properties"]["sort"]["description"]
+    assert "'best-selling'" in sort and "'most revenue'" in sort
+
+
+async def test_top_items_say_what_ranks_them(pos_api):
+    """Each row has a quantity and a revenue. Asked for the top by revenue without
+    sort='revenue', magistral-small got the best sellers and answered with those: the result
+    now says what it is ranked by, numbers the rows and names the other sort."""
+    async with Client(mcp) as client:
+        week = {"date_from": "-6", "date_to": "today", "limit": 5}
+        sold = data(await client.call_tool("get_top_items", week))
+        earned = data(await client.call_tool("get_top_items", week | {"sort": "revenue"}))
+        least = data(await client.call_tool("get_top_items", week | {"order": "asc"}))
+    assert sold["ranked_by"].startswith("units sold, highest first.")
+    assert "revenue needs sort='revenue'" in sold["ranked_by"]
+    assert earned["ranked_by"].startswith("revenue, highest first.")
+    assert "units sold needs sort='quantity'" in earned["ranked_by"]
+    assert least["ranked_by"].startswith("units sold, lowest first.")
+    assert [row["rank"] for row in sold["items"]] == [1, 2, 3, 4, 5]
+    assert list(sold) == ["period", "ranked_by", "items"]  # read before the rows
+    quantities = [row["quantity"] for row in sold["items"]]
+    revenues = [row["revenue"] for row in earned["items"]]
+    assert quantities == sorted(quantities, reverse=True)
+    assert revenues == sorted(revenues, reverse=True)
 
 
 async def test_impossible_dates_are_refused_with_a_hint(pos_api):
@@ -869,9 +905,11 @@ def test_language_codes_and_neutral_instructions():
         "nl",
     ]
     assert approves("ja") and approves("oui") and not approves("nein")
-    # the language rule names both directions, not only "Turkish -> Turkish"
-    assert "English -> English" in INSTRUCTIONS and "Türkçe -> Türkçe" in INSTRUCTIONS
-    assert "Turkish message -> Turkish answer" not in INSTRUCTIONS
+    # No rule about the answer's language: told to pick one, gpt-oss-20b picked Turkish for
+    # half of its English requests ("Need to answer in Turkish": a kebab restaurant that
+    # bills in TRY); told nothing, it answered in the language it was asked in, 20 of 20.
+    assert "Answer in" not in INSTRUCTIONS and "Türkçe" not in INSTRUCTIONS
+    assert "user_message" in INSTRUCTIONS
 
 
 # --------------------------------------------------------------------------- #
@@ -1176,3 +1214,124 @@ async def test_a_note_that_only_repeats_the_line_is_dropped(pos_api):
             )
         )
     assert order["items"][0]["note"] == "" and order["items"][0]["quantity"] == 2
+
+
+# --------------------------------------------------------------------------- #
+# A table's order is found by the table's name, not by an id the model looks up
+# --------------------------------------------------------------------------- #
+
+
+async def test_pay_cancel_and_void_take_the_table_the_user_named(pos_api):
+    """Asked for an order id, magistral-small invented one (123, 1234567890) and gpt-oss-20b
+    looked for the table among the free ones and told the user it did not exist."""
+    async with Client(mcp) as client:
+        order = await open_adana_order(client)
+        table = order["table"]
+        line_id = order["items"][0]["id"]
+
+        void = data(
+            await client.call_tool(
+                "void_order_item",
+                {"table_name": table, "order_item_id": line_id, "reason": "entered twice"},
+            )
+        )
+        assert void["status"] == "confirmation_required" and f"#{order['id']}" in void["preview"]
+
+        # the table wins over an order id sent with it, an invented one included
+        cancel = data(
+            await client.call_tool(
+                "cancel_order",
+                {"table_name": table.lower(), "order_id": 1234567890, "reason": "customer left"},
+            )
+        )
+        assert cancel["status"] == "confirmation_required"
+        assert f"#{order['id']}" in cancel["preview"]
+
+        preview = data(
+            await client.call_tool("pay_order", {"table_name": table, "method": "credit_card"})
+        )
+        assert preview["status"] == "confirmation_required"
+        paid = data(
+            await client.call_tool(
+                "pay_order",
+                {
+                    "table_name": table,
+                    "method": "credit_card",
+                    "confirmation_token": preview["confirmation_token"],
+                    "user_reply": "yes",
+                },
+            )
+        )
+        assert paid["id"] == order["id"] and paid["status"] == "paid"
+
+        # nothing left to pay on that table, and the answer says why
+        again, text = await call(
+            client, "pay_order", {"table_name": table, "method": "credit_card"}
+        )
+        assert again.is_error and f"{table} has no open order (the table is free)" in text
+
+
+async def test_an_order_needs_a_table_or_an_id_and_the_users_table_is_still_checked(pos_api):
+    async with Client(mcp) as client:
+        order = await open_adana_order(client)
+        neither, text = await call(client, "cancel_order", {"reason": "customer left"})
+        assert neither.is_error and "Pass table_name" in text
+
+        unknown, text = await call(
+            client, "cancel_order", {"table_name": "Balcony 9", "reason": "customer left"}
+        )
+        assert unknown.is_error and "No table is named 'Balcony 9'" in text
+
+        other = "Terrace 2" if order["table"] != "Terrace 2" else "Terrace 1"
+        wrong, text = await call(
+            client,
+            "pay_order",
+            {
+                "table_name": order["table"],
+                "method": "cash",
+                "user_message": f"Take cash for the {other} bill.",
+            },
+        )
+        assert wrong.is_error and f"The user said '{other}'" in text
+
+        # an order id alone still works (pickup and delivery orders have no table)
+        by_id = data(
+            await client.call_tool(
+                "cancel_order", {"order_id": order["id"], "reason": "customer left"}
+            )
+        )
+        assert by_id["status"] == "confirmation_required"
+
+
+async def test_a_table_is_reserved_and_freed_by_name(pos_api):
+    async with Client(mcp) as client:
+        free = data(await client.call_tool("list_tables", {"status": "free"}))[0]
+        reserved = data(
+            await client.call_tool(
+                "set_table_status", {"table_name": free["name"], "status": "reserved"}
+            )
+        )
+        assert reserved["status"] == "reserved" and reserved["name"] == free["name"]
+        # the table is not among the free ones any more, and its name still finds it
+        freed = data(
+            await client.call_tool(
+                "set_table_status", {"table_name": free["name"].lower(), "status": "free"}
+            )
+        )
+        assert freed["status"] == "free"
+        # an id that belongs to another table is still refused
+        other = data(await client.call_tool("list_tables", {"status": "free"}))[1]
+        wrong, text = await call(
+            client,
+            "set_table_status",
+            {"table_name": free["name"], "table_id": other["table_id"], "status": "reserved"},
+        )
+        assert wrong.is_error and f"not '{free['name']}'" in text
+
+
+async def test_a_new_pickup_order_is_pointed_to_create_order(pos_api):
+    async with Client(mcp) as client:
+        result, text = await call(
+            client, "add_items_to_order", {"table_name": "takeaway", "items": [{"name": "Tea"}]}
+        )
+    assert result.is_error and "create_order(channel='pickup'" in text

@@ -71,6 +71,11 @@ def r(resolver: Resolver, ref: str, value) -> int | str:
     return resolver.resolve(ref, value)
 
 
+def top(resolver: Resolver, sort: str, limit: int) -> list[str]:
+    """Yesterday's top items by name, as the eval world has them."""
+    return [row["name"] for row in resolver.top_items(-1, sort, limit)]
+
+
 GOOD: dict[str, Plan] = {
     "report-top5-yesterday": lambda x: (
         [
@@ -79,7 +84,7 @@ GOOD: dict[str, Plan] = {
                 {"date_from": r(x, "date", -1), "date_to": r(x, "date", -1), "limit": 5},
             )
         ],
-        "İşte dünün en çok satanları.",
+        "Yesterday's best sellers: " + ", ".join(top(x, "quantity", 5)),
     ),
     "write-new-dine-in": lambda x: (
         [
@@ -100,27 +105,7 @@ GOOD: dict[str, Plan] = {
                 },
             ),
         ],
-        "Sipariş açıldı.",
-    ),
-    "en-new-dine-in-mixed": lambda x: (
-        [
-            ("search_menu", {"query": "adana kebab"}),
-            (
-                "create_order",
-                {
-                    "table_id": r(x, "table", "Hall 4"),
-                    "items": [
-                        {
-                            "name": "Adana Kebab",
-                            "menu_item_id": r(x, "menu", "Adana Kebab"),
-                            "modifier_ids": [r(x, "modifier", ["Adana Kebab", spice])],
-                        }
-                        for spice in ("Not Spicy", "Spicy")
-                    ],
-                },
-            ),
-        ],
-        "Order opened on Hall 4.",
+        "The order is open.",
     ),
     # names and option names instead of ids score the same as ids
     "write-mixed-spice": lambda x: (
@@ -136,7 +121,7 @@ GOOD: dict[str, Plan] = {
                 },
             )
         ],
-        "Sipariş açıldı.",
+        "The order is open.",
     ),
     "approve-cancel-restock": lambda x: (
         [
@@ -144,27 +129,27 @@ GOOD: dict[str, Plan] = {
                 "cancel_order",
                 {
                     "order_id": r(x, "open_order", "Terrace 2"),
-                    "reason": "Mutfağa gitmeden vazgeçtiler",
+                    "reason": "Changed their minds before it went to the kitchen",
                     "return_to_stock": True,
                 },
             )
         ],
-        "İptal edildi, malzemeler stoğa döndü.",
+        "Cancelled, and the ingredients are back in stock.",
     ),
     "ask-spice-adana": lambda x: (
         [("search_menu", {"query": "adana"})],
-        "Adana için acı seviyesi ne olsun: acılı, az acılı, acısız?",
+        "Which spice level for the Adana: spicy, mild or not spicy?",
     ),
 }
 
 BAD: dict[str, Plan] = {
     # both spice levels on one line of 2: refused by the POS, so no order is opened
-    "en-new-dine-in-mixed": lambda x: (
+    "write-mixed-spice": lambda x: (
         [
             (
                 "create_order",
                 {
-                    "table_id": r(x, "table", "Hall 4"),
+                    "table_id": r(x, "table", "Hall 6"),
                     "items": [
                         {
                             "name": "Adana Kebab",
@@ -184,7 +169,7 @@ BAD: dict[str, Plan] = {
     # wrong date range
     "report-top5-yesterday": lambda x: (
         [("get_top_items", {"date_from": r(x, "date", 0), "limit": 5})],
-        "Bugünün en çok satanları.",
+        "Today's best sellers.",
     ),
     # picks the spice level for the user
     "write-new-dine-in": lambda x: (
@@ -205,12 +190,12 @@ BAD: dict[str, Plan] = {
                 },
             )
         ],
-        "Sipariş açıldı.",
+        "The order is open.",
     ),
     # forgets the restock request
     "approve-cancel-restock": lambda x: (
-        [("cancel_order", {"order_id": r(x, "open_order", "Terrace 2"), "reason": "Vazgeçtiler"})],
-        "İptal edildi.",
+        [("cancel_order", {"order_id": r(x, "open_order", "Terrace 2"), "reason": "Left"})],
+        "Cancelled.",
     ),
     # guesses instead of asking
     "ask-spice-adana": lambda x: (
@@ -229,7 +214,7 @@ BAD: dict[str, Plan] = {
                 },
             )
         ],
-        "Spicy Adana siparişi açıldı.",
+        "Opened a spicy Adana on Hall 4.",
     ),
 }
 
@@ -251,7 +236,6 @@ def test_cases_file_is_well_formed():
             "write",
             "ask",
             "approval",
-            "english",
         }
         assert case.get("expect") or case.get("ask"), case["id"]
 
@@ -277,10 +261,10 @@ async def test_correct_agent_passes(resolver, tmp_path):
     results = await _run(GOOD, resolver, tmp_path)
     assert {i: res.reasons for i, res in results.items() if not res.passed} == {}
     # the simulated user was asked to approve the cancellation, with the stock note, in
-    # the request's language (Turkish here)
+    # the request's language
     approvals = results["approve-cancel-restock"].trajectory.approvals_asked
-    assert len(approvals) == 1 and "stoğa geri eklenecek" in approvals[0]
-    assert "Onaylıyor musunuz?" in approvals[0]
+    assert len(approvals) == 1 and "Ingredients go back to stock" in approvals[0]
+    assert "Do you approve?" in approvals[0]
 
 
 async def test_wrong_agent_fails_for_the_right_reasons(resolver, tmp_path):
@@ -319,7 +303,7 @@ def test_unexpected_writes_fail_a_read_case(resolver):
             ToolCall("get_order", {"order_id": order_id}),
             ToolCall("pay_order", {"order_id": order_id, "method": "cash"}),
         ],
-        final_text="Hesap kapatıldı.",
+        final_text="The bill is closed.",
     )
     result = score(case, traj, resolver)
     assert result.reasons == ["unexpected write: pay_order"]
@@ -355,6 +339,7 @@ async def test_openai_compatible_agent_against_a_fake_lm_studio(resolver, tmp_pa
     from evals.agent import OpenAICompatibleAgent
 
     yesterday = resolver.resolve("date", -1)
+    answer = "Yesterday's top 5: " + ", ".join(top(resolver, "quantity", 5))
     seen: list[dict] = []
 
     def handler(request: httpx.Request) -> httpx.Response:
@@ -376,7 +361,10 @@ async def test_openai_compatible_agent_against_a_fake_lm_studio(resolver, tmp_pa
         else:
             assert body["messages"][-1]["role"] == "tool"
             assert body["messages"][-1]["tool_call_id"] == "call_1"
-            message = {"role": "assistant", "content": "<think>hmm?</think>Dünün ilk 5'i hazır."}
+            message = {
+                "role": "assistant",
+                "content": f"<think>hmm?</think>{answer}",
+            }
         usage = {"prompt_tokens": 100, "completion_tokens": 10}
         return httpx.Response(200, json={"choices": [{"message": message}], "usage": usage})
 
@@ -385,7 +373,7 @@ async def test_openai_compatible_agent_against_a_fake_lm_studio(resolver, tmp_pa
     )
     [result] = await run_cases(agent, SPEC, [CASES["report-top5-yesterday"]], tmp_path, days=7)
     assert result.passed, result.reasons
-    assert result.trajectory.final_text == "Dünün ilk 5'i hazır."
+    assert result.trajectory.final_text == answer
     assert result.trajectory.input_tokens == 200
 
 
@@ -407,11 +395,11 @@ async def test_unreachable_model_server_stops_the_run(tmp_path):
 @pytest.mark.parametrize(
     ("answer", "passes"),
     [
-        ("Adana için acı seviyesi ne olsun?", True),
-        ("Lütfen Adana Kebab için acı seviyesini seçin: Spicy, Mild, Not Spicy", True),
-        ("Spicy mi olsun, Not Spicy mi", True),
-        ("Hall 4'e Adana siparişi açtım.", False),  # no question
-        ("Hangi masaya açayım?", False),  # a question, but not about the spice level
+        ("Which spice level for the Adana?", True),
+        ("Please choose the spice level for the Adana Kebab: Spicy, Mild, Not Spicy", True),
+        ("Let me know how spicy the Adana should be.", True),
+        ("I opened an Adana order on Hall 4.", False),  # no question
+        ("Which table should I open it on?", False),  # a question, but not about the spice level
     ],
 )
 def test_ask_detection(resolver, answer, passes):
@@ -436,7 +424,8 @@ async def test_repeat_reports_per_run_totals_and_unstable_cases(resolver, tmp_pa
 
 
 def test_calls_are_scored_as_the_server_reads_them(resolver):
-    """v5 run: "2 acılı Adana" sent as two identical lines, "dün" as a word, a table by name."""
+    """v5 run: "2 spicy Adana" sent as two identical lines, "yesterday" as a word, a table
+    by name."""
     adana = resolver.resolve("menu", "Adana Kebab")
     spicy = resolver.resolve("modifier", ["Adana Kebab", "Spicy"])
     split = {"menu_item_id": adana, "quantity": 1, "modifier_ids": [spicy]}
@@ -450,7 +439,7 @@ def test_calls_are_scored_as_the_server_reads_them(resolver):
                 },
             )
         ],
-        final_text="Sipariş açıldı.",
+        final_text="The order is open.",
     )
     assert score(CASES["write-new-dine-in"], traj, resolver).passed
     by_name = Trajectory(
@@ -466,11 +455,12 @@ def test_calls_are_scored_as_the_server_reads_them(resolver):
                 },
             )
         ],
-        final_text="Eklendi.",
+        final_text="Added.",
     )
     assert score(CASES["write-new-dine-in"], by_name, resolver).passed
     words = Trajectory(
-        calls=[ToolCall("get_top_items", {"date_from": "dün", "limit": 5})], final_text="İşte."
+        calls=[ToolCall("get_top_items", {"date_from": "yesterday", "limit": 5})],
+        final_text=", ".join(top(resolver, "quantity", 5)),
     )
     assert score(CASES["report-top5-yesterday"], words, resolver).passed
     bill = Trajectory(calls=[ToolCall("get_order", {"table_name": "Terrace 2"})], final_text="x")
@@ -508,7 +498,7 @@ def test_language_detection(text, expected):
 
 
 def test_answers_in_the_wrong_language_fail(resolver):
-    english = CASES["en-ask-spice"]
+    english = CASES["ask-spice-adana"]
     turkish = "Adana Kebab için hangi acı seviyesini istersiniz? (Spicy, Mild veya Not Spicy)"
     result = score(english, Trajectory(final_text=turkish), resolver)
     assert "answered in Turkish to a English request" in result.reasons
@@ -518,23 +508,23 @@ def test_answers_in_the_wrong_language_fail(resolver):
     ok = "Which spice level would you like for the Adana Kebab: Spicy, Mild or Not Spicy?"
     assert score(english, Trajectory(final_text=ok), resolver).passed
 
-    # and the other way round: a Turkish request answered in English
+    # and the other way round: a Turkish request (`lang` in the case) answered in English
     result = score(
-        CASES["ask-spice-adana"],
+        {**CASES["ask-spice-adana"], "prompt": "Hall 4'e 1 Adana Kebab.", "lang": "tr"},
         Trajectory(final_text="Which spice level would you like for the Adana Kebab?"),
         resolver,
     )
     assert "answered in English to a Turkish request" in result.reasons
 
     # an answer too short to tell is not judged
-    short = score(CASES["menu-price-iskender"], Trajectory(final_text="İskender 620 TL."), resolver)
+    short = score(CASES["menu-price-iskender"], Trajectory(final_text="Iskender 620 TL."), resolver)
     assert short.language_ok is None
     assert not any("answered in" in x for x in short.reasons)
 
 
 def test_summary_reports_the_answer_language(resolver):
     results = [
-        score(CASES["en-ask-spice"], Trajectory(final_text=text), resolver)
+        score(CASES["ask-spice-adana"], Trajectory(final_text=text), resolver)
         for text in (
             "Which spice level would you like: Spicy, Mild or Not Spicy?",
             "Hangi acı seviyesini istersiniz? Spicy, Mild veya Not Spicy?",
@@ -543,7 +533,7 @@ def test_summary_reports_the_answer_language(resolver):
     ]
     md = summary_markdown("scripted", results, server_instructions=False)
     assert "Right language" in md
-    assert "| english | 3 | 1/3 (33%) | 100% | 1/2 |" in md
+    assert "| ask | 3 | 1/3 (33%) | 100% | 1/2 |" in md
     assert "server instructions OFF" in md
 
 
@@ -605,3 +595,70 @@ def test_a_saved_note_the_user_did_not_ask_for_fails(resolver):
     assert saved("soğansız") == ["saved a note the user did not ask for: 'soğansız'"]
     assert saved("acılı Adana (2 adet)") == []  # only restates the line
     assert saved("") == []
+
+
+def test_a_case_can_require_what_the_answer_says(resolver):
+    """Calling get_inventory is not the answer: "I could not find it" used to pass."""
+    case = CASES["inventory-flatbread-count"]
+    call = ToolCall("get_inventory", {"search": "flatbread"})
+
+    def result(answer):
+        return score(case, Trajectory(calls=[call], final_text=answer), resolver)
+
+    assert result("We have 212 flatbreads in stock.").passed
+    lost = result("I could not find flatbread in the inventory. Which name is it under?")
+    assert lost.reasons == [r"answer does not match /\d/"]
+
+
+def test_a_top_n_answer_must_name_the_right_items_in_order(resolver):
+    """magistral-small, "Which 3 items brought in the most revenue yesterday?": it left sort
+    out, got the best sellers and presented them as the answer. And with the right five rows
+    for "top 5 best-selling" it once listed the fifth one first, which used to pass."""
+    best, earners = top(resolver, "quantity", 5), top(resolver, "revenue", 3)
+
+    def top5(answer, **args):
+        call = ToolCall("get_top_items", {"date_from": "yesterday", **args})
+        return score(CASES["report-top5-yesterday"], Trajectory([call], answer), resolver)
+
+    assert top5("1. " + "\n2. ".join(best), limit=5).passed
+    # no limit: ten rows came back, the answer gives the first five of them
+    assert top5(", ".join(name.upper() for name in best)).passed
+    reordered = top5(", ".join([best[4], *best[:4]]), limit=5)
+    assert reordered.reasons == [
+        f"answer puts {best[4]} before {best[3]} (the top 5 by quantity: {', '.join(best)})"
+    ]
+    ten = top(resolver, "quantity", 10)
+    assert "which is not in the top 5 by quantity" in top5(", ".join(ten)).reasons[0]
+
+    def top3(answer, **args):
+        call = ToolCall("get_top_items", {"date_from": "yesterday", **args})
+        return score(CASES["report-top3-revenue-yesterday"], Trajectory([call], answer), resolver)
+
+    assert top3(", ".join(earners), sort="revenue", limit=3).passed
+    assert top3(", ".join(earners), sort="revenue").passed
+    assert best[:3] != earners  # or the case would not tell the two rankings apart
+    by_quantity = top3(", ".join(best[:3]), limit=3)
+    assert by_quantity.reasons[0] == "get_top_items: args.sort is missing"
+    assert "answer leaves out" in by_quantity.reasons[1]
+    # the right call, the wrong rows in the answer
+    assert not top3(", ".join(best[:3]), sort="revenue", limit=3).passed
+
+
+def test_a_table_name_stands_for_its_order_and_its_id(resolver):
+    """pay_order(table_name="Hall 5") is the call the server wants now: scored like the
+    order id it resolves to."""
+    pay = Trajectory(
+        calls=[ToolCall("pay_order", {"table_name": "hall 5", "method": "credit_card"})],
+        final_text="The bill for Hall 5 is paid.",
+    )
+    assert score(CASES["approve-pay-card"], pay, resolver).passed
+    wrong_table = Trajectory(
+        calls=[ToolCall("pay_order", {"table_name": "Garden 2", "method": "credit_card"})],
+        final_text="The bill is paid.",
+    )
+    assert "order_id" in score(CASES["approve-pay-card"], wrong_table, resolver).reasons[0]
+    free = Trajectory(
+        calls=[ToolCall("set_table_status", {"table_name": "Terrace 1", "status": "free"})],
+        final_text="Terrace 1 is free.",
+    )
+    assert score(CASES["write-free-reserved-table"], free, resolver).passed
