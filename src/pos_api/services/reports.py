@@ -95,7 +95,10 @@ def top_items(
     sort: TopItemsSort,
     limit: int,
     categories: list[str] | None = None,
+    least: bool = False,
 ) -> list[TopItemRow]:
+    """Best sellers, or with `least` the worst: then items on the menu that sold nothing
+    come first, because the item nobody ordered is the answer to "what sells least?"."""
     start, end = day_range(date_from, date_to)
     qty = func.sum(OrderItem.quantity)
     revenue = func.sum(OrderItem.quantity * OrderItem.unit_price)
@@ -111,12 +114,10 @@ def top_items(
             Order.opened_at < end,
         )
         .group_by(MenuItem.id, MenuItem.name, Category.name)
-        .order_by((qty if sort == TopItemsSort.quantity else revenue).desc())
-        .limit(limit)
     )
     if categories:  # exact names, already resolved from what the user typed ("drinks")
         stmt = stmt.where(Category.name.in_(categories))
-    return [
+    rows = [
         TopItemRow(
             menu_item_id=i,
             name=n,
@@ -126,6 +127,26 @@ def top_items(
         )
         for i, n, c, q, r in session.exec(stmt).all()
     ]
+    if least:
+        sold = {row.menu_item_id for row in rows}
+        unsold = (
+            select(MenuItem.id, MenuItem.name, Category.name)
+            .join(Category, Category.id == MenuItem.category_id)
+            .where(MenuItem.is_active)
+        )
+        if categories:
+            unsold = unsold.where(Category.name.in_(categories))
+        rows += [
+            TopItemRow(menu_item_id=i, name=n, category=c, quantity=0, revenue=ZERO)
+            for i, n, c in session.exec(unsold).all()
+            if i not in sold
+        ]
+
+    def rank(row: TopItemRow) -> Decimal:
+        return Decimal(row.quantity) if sort == TopItemsSort.quantity else row.revenue
+
+    rows.sort(key=lambda row: (rank(row) if least else -rank(row), row.name))
+    return rows[:limit]
 
 
 def staff_performance(

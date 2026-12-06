@@ -57,7 +57,14 @@ def set_client(client: httpx.AsyncClient | None) -> None:
     _client = client
 
 
-async def request(method: str, path: str, *, params: dict | None = None, json: Any = None) -> Any:
+async def request(
+    method: str,
+    path: str,
+    *,
+    params: dict | None = None,
+    json: Any = None,
+    reads: bool = False,
+) -> Any:
     params = {k: v for k, v in (params or {}).items() if v is not None}
     try:
         response = await get_client().request(
@@ -78,7 +85,7 @@ async def request(method: str, path: str, *, params: dict | None = None, json: A
                 f"{'.'.join(str(p) for p in e.get('loc', [])[1:])}: {e.get('msg')}" for e in detail
             )
         # A failed write must not read like a success to a small model.
-        prefix = "NOT SAVED. " if method != "GET" else ""
+        prefix = "NOT SAVED. " if method != "GET" and not reads else ""
         raise ToolError(f"{prefix}POS API error {response.status_code}: {detail}")
     return response.json()
 
@@ -89,6 +96,11 @@ async def get(path: str, **params: Any) -> Any:
 
 async def post(path: str, json: Any) -> Any:
     return await request("POST", path, json=json)
+
+
+async def read(path: str, json: Any) -> Any:
+    """A POST that only reads (a query in the body): its errors are not 'NOT SAVED'."""
+    return await request("POST", path, json=json, reads=True)
 
 
 async def patch(path: str, json: Any) -> Any:

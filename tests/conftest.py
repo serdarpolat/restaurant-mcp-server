@@ -1,6 +1,7 @@
 import shutil
 from pathlib import Path
 
+import httpx
 import pytest
 from fastapi.testclient import TestClient
 from sqlmodel import Session, create_engine, delete, select
@@ -9,6 +10,7 @@ from pos_api.db.database import get_session
 from pos_api.db.models import DiningTable, Order, OrderItem, OrderStatus, Payment, TableStatus
 from pos_api.db.seed import seed
 from pos_api.main import app
+from pos_mcp import api
 
 
 @pytest.fixture(autouse=True)
@@ -62,4 +64,21 @@ def client(engine):
     app.dependency_overrides[get_session] = override
     with TestClient(app) as c:
         yield c
+    app.dependency_overrides.clear()
+
+
+@pytest.fixture
+async def pos_api(engine):
+    """Point the MCP server's HTTP client at the FastAPI app, backed by the test DB."""
+
+    def override():
+        with Session(engine) as s:
+            yield s
+
+    app.dependency_overrides[get_session] = override
+    http = httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://pos")
+    api.set_client(http)
+    yield http
+    api.set_client(None)
+    await http.aclose()
     app.dependency_overrides.clear()

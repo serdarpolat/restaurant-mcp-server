@@ -1,3 +1,4 @@
+from decimal import Decimal
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Query
@@ -6,7 +7,8 @@ from sqlmodel import select
 from pos_api.db.models import Category, MenuItem
 from pos_api.deps import SessionDep
 from pos_api.errors import Invalid, NotFound
-from pos_api.schemas import CategoryRead, MenuItemDetail, MenuItemRead
+from pos_api.pricing import q2
+from pos_api.schemas import CategoryRead, MenuItemDetail, MenuItemRead, RecipeLine
 from pos_api.text import match_count, matches, query_words
 
 router = APIRouter(prefix="/menu", tags=["menu"])
@@ -21,6 +23,10 @@ def _item_read(item: MenuItem) -> MenuItemRead:
         category=item.category.name,
         is_active=item.is_active,
         has_options=bool(item.modifier_groups),
+        station=item.station,
+        prep_minutes=item.prep_minutes,
+        is_vegetarian=item.is_vegetarian,
+        allergens=item.allergens,
     )
 
 
@@ -80,4 +86,18 @@ def get_item(item_id: int, session: SessionDep):
     item = session.get(MenuItem, item_id)
     if not item:
         raise NotFound(f"Menu item #{item_id} not found.")
-    return MenuItemDetail(**_item_read(item).model_dump(), modifier_groups=item.modifier_groups)
+    recipe = [
+        RecipeLine(
+            ingredient=r.ingredient.name,
+            quantity=r.quantity,
+            unit=r.ingredient.unit,
+            cost=q2(r.quantity * r.ingredient.unit_cost),
+        )
+        for r in item.recipe
+    ]
+    return MenuItemDetail(
+        **_item_read(item).model_dump(),
+        modifier_groups=item.modifier_groups,
+        cost=sum((r.cost for r in recipe), Decimal(0)),
+        recipe=recipe,
+    )

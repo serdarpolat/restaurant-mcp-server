@@ -7,7 +7,18 @@ from fastapi.responses import JSONResponse
 
 from pos_api.db.database import create_db_and_tables
 from pos_api.errors import DomainError
-from pos_api.routers import audit, inventory, menu, orders, reports, staff, tables, users
+from pos_api.routers import (
+    analytics,
+    audit,
+    inventory,
+    menu,
+    orders,
+    reports,
+    reservations,
+    staff,
+    tables,
+    users,
+)
 
 
 @asynccontextmanager
@@ -38,5 +49,16 @@ def health() -> dict[str, str]:
     return {"status": "ok"}
 
 
-for module in (menu, tables, orders, inventory, reports, staff, users, audit):
+for module in (
+    menu,
+    tables,
+    orders,
+    inventory,
+    reports,
+    analytics,
+    reservations,
+    staff,
+    users,
+    audit,
+):
     app.include_router(module.router)

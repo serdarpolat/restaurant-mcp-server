@@ -10,10 +10,16 @@
 
 Ask your AI assistant things like:
 
-- "What were our best-selling items today?"
+- "What sold best last week, and what sold nothing?"
+- "What does Lisa Thomas usually order?" · "Which regulars stopped coming?"
+- "Did we make money last month? Food cost, labor cost, and against the month before?"
+- "Which courier is slow, and do late deliveries get worse ratings?"
 - "Which ingredients are running low, and why is the minced meat almost gone?"
 - "Add 2 Adana kebabs and 2 ayran to a free table." (it asks for the spice level)
 - "Cancel that order." (it asks *you* to approve first)
+
+The full list - some 170 questions, the far-fetched ones included, and the ones the data
+cannot answer - is in [docs/QUESTIONS.md](docs/QUESTIONS.md).
 
 <p align="center">
   <img src="docs/demo.gif" alt="Demo: ordering and cancelling with a local model in LM Studio" width="600">
@@ -157,7 +163,7 @@ authentication.
 git clone https://github.com/serdarpolat/restaurant-mcp-server
 cd restaurant-mcp-server
 uv sync --extra dev
-uv run pytest                 # 181 tests
+uv run pytest                 # the test suite
 uv run restaurant-pos-api     # http://127.0.0.1:8000/docs
 uv run restaurant-pos-mcp     # MCP server over stdio
 ```
@@ -170,7 +176,7 @@ same commands without `uv run`.
 ```
                          stdio / Streamable HTTP
 Claude Desktop  ──MCP──▶  pos_mcp (MCP server)  ──HTTP──▶  pos_api (FastAPI)  ──▶  SQLite
-                          20 tools, approvals             business rules, audit log
+                          32 tools, approvals             business rules, analytics, audit log
 ```
 
 - `src/pos_api` — a mock restaurant POS REST API with realistic seed data.
@@ -179,15 +185,58 @@ Claude Desktop  ──MCP──▶  pos_mcp (MCP server)  ──HTTP──▶  p
 
 ## The MCP server
 
-20 tools, 1 resource and 2 prompts, built with the MCP Python SDK 2.x.
+32 tools, 1 resource and 2 prompts, built with the MCP Python SDK 2.x.
 
 | Kind | Tools |
 |---|---|
-| Read (13) | `get_current_time`, `search_menu`, `get_menu_item`, `list_tables`, `list_orders`, `get_order`, `get_daily_summary`, `get_sales_report`, `get_top_items`, `get_staff_performance`, `get_void_report`, `get_inventory`, `get_stock_movements` |
-| Write (3) | `create_order`, `add_items_to_order`, `set_table_status` |
+| Look up (9) | `get_current_time`, `search_menu`, `get_menu_item`, `list_tables`, `list_orders`, `get_order`, `list_reservations`, `get_inventory`, `get_stock_movements` |
+| Classic reports (5) | `get_daily_summary`, `get_sales_report`, `get_top_items`, `get_staff_performance`, `get_void_report` |
+| Dashboards (7) | `get_business_overview`, `get_menu_performance`, `get_customer_insights`, `get_item_pairs`, `get_labor_report`, `get_inventory_report`, `get_service_quality` |
+| Ask anything (3) | `describe_data`, `analyze`, `query_data` |
+| Write (4) | `create_order`, `add_items_to_order`, `set_table_status`, `update_order_progress` |
 | Write, needs approval (4) | `void_order_item`, `cancel_order`, `pay_order`, `record_stock_purchase` |
 
 Resource: `restaurant://menu` · Prompts: `daily_briefing`, `stock_investigation`
+
+### Chatting with the data
+
+A restaurant asks questions nobody listed in advance, so the analytics come in three layers,
+from the easiest for a model to the most general:
+
+1. **Dashboards** answer the common questions in one call, already combined: sales next to
+   costs (`get_business_overview`: revenue, food cost %, labor cost %, prime cost, operating
+   profit, table turns, and the change against the period before), items next to margins
+   (`get_menu_performance`, including the items that sold nothing and a menu-engineering
+   class for each), customers next to their habits (`get_customer_insights`), and so on.
+2. **`analyze`** is a pivot table: any metric of a dataset, grouped by up to three columns
+   and filtered. `analyze(dataset="orders", metrics=["revenue", "margin_pct"],
+   group_by=["source"], period="last_month")`. A wrong name is answered with the valid ones
+   (`Unknown metric 'revenu'. Did you mean revenue?`), so a model corrects itself.
+3. **`query_data`** runs one read-only SQL `SELECT` for everything else ("customers who
+   order Lahmacun on Fridays but never a drink"). `describe_data` is the data dictionary.
+
+All three read the same analytic tables (`src/pos_api/services/analytics.py`): flat,
+denormalized, in local time, with the calendar columns (`date`, `week`, `weekday`, `hour`,
+`daypart`) already there - so a dashboard, a pivot and a SQL query never disagree.
+
+- **Periods by name.** `period="last_week"`, `"last_month"`, `"last_30_days"`,
+  `"last_N_days"`... The server resolves them (weeks start on Monday) and every answer says
+  which days it covers; a model never has to compute a date. No period = the last 30 days,
+  and the answer says so.
+- **SQL that cannot hurt.** The query never touches the POS database: the tables it names
+  are copied into a scratch in-memory SQLite. The statement must be a single `SELECT`, an
+  authorizer refuses everything but reading, and a deadline and a row limit stop a runaway
+  query.
+- **Sales mean paid orders.** `analyze` counts paid orders and lines that were not voided
+  unless the caller filters the status, and says so in the result (`filters`); SQL has the
+  views `sales` and `sold_items` for the same.
+- **A quiet period is an empty answer, not an error;** a value that does not exist is an
+  error that lists the values that do.
+
+Every tool definition is sent to the model with each request (about 52,000 characters for
+all 32), which matters for small local models. `restaurant-pos-mcp --tools analytics` (or
+`POS_MCP_TOOLS=analytics`) exposes only the 24 read-only tools - a data chat that cannot
+change anything - and `--tools service` only the 22 tools for running the floor.
 
 ### Human-in-the-loop for risky actions
 
@@ -246,9 +295,11 @@ Run `restaurant-pos-api` and open http://127.0.0.1:8000/docs for the interactive
 |---|---|
 | Menu | `GET /menu/categories`, `GET /menu/items?search=`, `GET /menu/items/{id}` |
 | Tables | `GET /tables?status=`, `GET /tables/{id}`, `PATCH /tables/{id}` |
-| Orders | `GET /orders`, `GET /orders/{id}`, `POST /orders`, `POST /orders/{id}/items`, `POST /orders/{id}/items/{item_id}/void`, `POST /orders/{id}/pay`, `POST /orders/{id}/cancel` |
+| Orders | `GET /orders`, `GET /orders/{id}`, `POST /orders`, `POST /orders/{id}/items`, `POST /orders/{id}/items/{item_id}/void`, `POST /orders/{id}/progress`, `POST /orders/{id}/pay`, `POST /orders/{id}/cancel` |
 | Inventory | `GET /inventory/ingredients?below_reorder=`, `GET /inventory/ingredients/{id}/movements`, `POST /inventory/purchases` |
-| Reports | `GET /reports/sales?group_by=day\|hour\|weekday\|channel`, `GET /reports/top-items`, `GET /reports/staff`, `GET /reports/voids`, `GET /reports/daily-summary` |
+| Reports | `GET /reports/sales?group_by=day\|hour\|weekday\|channel`, `GET /reports/top-items?order=desc\|asc`, `GET /reports/staff`, `GET /reports/voids`, `GET /reports/daily-summary` |
+| Analytics | `GET /analytics/schema`, `POST /analytics/query`, `POST /analytics/sql`, `GET /analytics/overview`, `/menu`, `/customers`, `/pairs`, `/labor`, `/inventory`, `/service` |
+| Reservations | `GET /reservations?date_from=&date_to=&status=&table=&guest=` |
 | Audit | `GET /audit-log` |
 
 Design choices that matter when an AI agent is the client:
@@ -278,10 +329,22 @@ meaningful answers:
 - A rising-star menu item and a top-performing waiter
 - Voided items and cancelled orders with reasons
 - A full stock ledger (sales, purchases, waste) and a supplier delay leaving some
-  ingredients below their reorder level
+  ingredients below their reorder level, bought back in emergency at a higher price
+- 400 registered customers with habits (a few regulars several times a week, a favourite
+  dish, drink and channel each) next to one-off guest checkouts
+- Where each order came from (in store, phone, website, app, three delivery marketplaces
+  that take a commission), covers per table, tips, VAT, delivery zones and fees
+- Kitchen times per line (ordered, ready, served) that slip at peak hours; delivery times
+  that grow with the zone, and one courier who is slower than the others
+- Guest ratings that drop when a delivery is late, refunds, reservations with no-shows
+- Staff shifts and wages, suppliers with lead times, rent and other expenses - enough for
+  a profit and loss statement
 
-**Privacy by design:** there is no customer table; no personal data is stored.
-Timestamps are timezone-aware (`RESTAURANT_TZ`, default `Europe/Istanbul`).
+What is recorded, table by table, is in [docs/QUESTIONS.md](docs/QUESTIONS.md#the-data-behind-the-answers).
+
+**All of it is generated.** Customer names and emails are made up; nothing comes from real
+people. Timestamps are timezone-aware (`RESTAURANT_TZ`, default `Europe/Istanbul`).
+An older demo database is rebuilt automatically when the schema changes.
 
 ## Evals: does the model pick the right tool?
 
@@ -292,7 +355,8 @@ and risky actions ("Teras 2'nin siparişini iptal et; malzemeleri stoğa geri ek
 kebabs, one spicy and one not spicy."). The comparison below uses the 30 Turkish cases every
 version ran.
 
-Each request runs as a real agent loop: the model gets the MCP server's 20 tools, calls as
+Each request runs as a real agent loop: the model gets the MCP server's tools (20 when
+these runs were made, before the analytics tools), calls as
 many as it needs (look up the menu, find the table, then order), and every call is scored.
 
 - **Same world every run.** Each case starts from a fresh copy of one fixed restaurant
@@ -525,6 +589,8 @@ check the order in the POS, not the chat.
 - [x] Measure v5 / v6 (English cases, names in order lines, table-based orders)
 - [x] Measure v6.2
 - [x] Measure v6.3 – v6.7 with and without server instructions (language, the user's words)
+- [x] Analytics: richer data model, dashboards, a pivot engine and read-only SQL
+- [ ] Evals for the analytics tools, and the old cases re-measured with all 32 tools
 - [ ] More models in the comparison
 - [ ] Authentication, then a read-only connection to a real POS
 - [x] Demo video

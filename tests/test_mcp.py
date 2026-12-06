@@ -2,14 +2,10 @@
 
 from datetime import date, timedelta
 
-import httpx
 import pytest
 from mcp import Client as _Client
 from mcp.types import ElicitResult
-from sqlmodel import Session
 
-from pos_api.db.database import get_session
-from pos_api.main import app
 from pos_mcp import api
 from pos_mcp.server import mcp
 
@@ -17,6 +13,7 @@ WRITE_TOOLS = {
     "create_order",
     "add_items_to_order",
     "set_table_status",
+    "update_order_progress",
     "void_order_item",
     "cancel_order",
     "pay_order",
@@ -32,23 +29,6 @@ class Client(_Client):
         if name in WRITE_TOOLS and arguments is not None:
             arguments = {"user_message": "Please do it.", **arguments}
         return await super().call_tool(name, arguments, *args, **kwargs)
-
-
-@pytest.fixture
-async def pos_api(engine):
-    """Point the MCP server's HTTP client at the FastAPI app, backed by the test DB."""
-
-    def override():
-        with Session(engine) as s:
-            yield s
-
-    app.dependency_overrides[get_session] = override
-    http = httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://pos")
-    api.set_client(http)
-    yield http
-    api.set_client(None)
-    await http.aclose()
-    app.dependency_overrides.clear()
 
 
 def data(result):
@@ -76,7 +56,7 @@ async def open_adana_order(client) -> dict:
 async def test_tools_are_listed_with_safety_annotations(pos_api):
     async with Client(mcp) as client:
         tools = {t.name: t for t in (await client.list_tools()).tools}
-    assert len(tools) == 20
+    assert len(tools) == 32
     assert tools["get_sales_report"].annotations.read_only_hint is True
     assert tools["cancel_order"].annotations.destructive_hint is True
     assert all(t.description for t in tools.values())

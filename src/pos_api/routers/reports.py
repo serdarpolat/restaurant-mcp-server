@@ -1,5 +1,5 @@
 from datetime import date
-from typing import Annotated
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, Query
 
@@ -34,9 +34,15 @@ def top_items(
     sort: TopItemsSort = TopItemsSort.quantity,
     limit: Annotated[int, Query(ge=1, le=50)] = 10,
     category: str | None = None,
+    order: Annotated[
+        Literal["desc", "asc"],
+        Query(description="desc = best sellers; asc = worst, items that sold nothing first"),
+    ] = "desc",
 ):
     categories = check_category(session, category) if category else None
-    return service.top_items(session, *resolve_dates(date_from, date_to), sort, limit, categories)
+    return service.top_items(
+        session, *resolve_dates(date_from, date_to), sort, limit, categories, order == "asc"
+    )
 
 
 @router.get("/staff", response_model=list[StaffPerformanceRow])
