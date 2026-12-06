@@ -5,6 +5,7 @@ from datetime import date, timedelta
 import pytest
 from mcp.types import ElicitResult
 
+from pos_api.timeutil import today
 from pos_mcp.server import ANALYTICS_TOOLS, WRITE_TOOLS, mcp, tools_left_out
 from tests.test_mcp import Client, call, data
 
@@ -48,7 +49,9 @@ async def test_every_dashboard_answers_with_the_days_it_covers(pos_api, tool):
     async with Client(mcp) as client:
         result = data(await client.call_tool(tool, {"period": "last_week"}))
         default = data(await client.call_tool(tool, {}))
-    monday = date.today() - timedelta(days=date.today().weekday())
+    # the restaurant's own day, not the machine's: a CI runner in UTC is still in last
+    # week while Istanbul is already on Monday
+    monday = today() - timedelta(days=today().weekday())
     assert result["period"] == "last_week"
     assert date.fromisoformat(result["date_to"]) - date.fromisoformat(result["date_from"]) == (
         timedelta(days=6)

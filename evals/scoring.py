@@ -25,6 +25,7 @@ WRITE_TOOLS = frozenset(
         "create_order",
         "add_items_to_order",
         "set_table_status",
+        "update_order_progress",
         "void_order_item",
         "cancel_order",
         "pay_order",
@@ -184,7 +185,7 @@ DATE_ARGS = ("date_from", "date_to", "day")
 def canonical_args(tool: str, args: dict[str, Any], resolver: Resolver) -> dict[str, Any]:
     """Score what the server would do, not how the model spelled it.
 
-    - Order lines may name items and options instead of ids ("Acısız" = modifier id 3), and
+    - Order lines may name items and options instead of ids ("Not Spicy" = modifier id 3), and
       identical lines are one line ("1 x Adana" twice = "2 x Adana"), as the server merges.
     - A table may be given by name; for a table, add_items_to_order and create_order do the
       same thing (add to its open order, or open one), so both get the table's id.
