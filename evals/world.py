@@ -88,7 +88,7 @@ def build_world(path: Path, world: dict[str, Any], days: int = 30) -> None:
                 for line in lines
             ]
             data = OrderCreate(
-                channel=OrderChannel.dine_in, table_id=_table(session, table_name).id, items=items
+                channel=OrderChannel.dineIn, table_id=_table(session, table_name).id, items=items
             )
             orders.create_order(session, data, ACTOR)
     engine.dispose()

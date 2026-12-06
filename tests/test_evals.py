@@ -87,14 +87,14 @@ GOOD: dict[str, Plan] = {
             (
                 "create_order",
                 {
-                    "table_id": r(x, "table", "Salon 3"),
+                    "table_id": r(x, "table", "Hall 3"),
                     "items": [
                         {"name": "Ayran", "menu_item_id": r(x, "menu", "Ayran"), "quantity": 2},
                         {
-                            "name": "Adana Kebap",
-                            "menu_item_id": r(x, "menu", "Adana Kebap"),
+                            "name": "Adana Kebab",
+                            "menu_item_id": r(x, "menu", "Adana Kebab"),
                             "quantity": 2,
-                            "modifier_ids": [r(x, "modifier", ["Adana Kebap", "Acılı"])],
+                            "modifier_ids": [r(x, "modifier", ["Adana Kebab", "Spicy"])],
                         },
                     ],
                 },
@@ -108,19 +108,19 @@ GOOD: dict[str, Plan] = {
             (
                 "create_order",
                 {
-                    "table_id": r(x, "table", "Salon 4"),
+                    "table_id": r(x, "table", "Hall 4"),
                     "items": [
                         {
-                            "name": "Adana Kebap",
-                            "menu_item_id": r(x, "menu", "Adana Kebap"),
-                            "modifier_ids": [r(x, "modifier", ["Adana Kebap", spice])],
+                            "name": "Adana Kebab",
+                            "menu_item_id": r(x, "menu", "Adana Kebab"),
+                            "modifier_ids": [r(x, "modifier", ["Adana Kebab", spice])],
                         }
-                        for spice in ("Acısız", "Acılı")
+                        for spice in ("Not Spicy", "Spicy")
                     ],
                 },
             ),
         ],
-        "Order opened on Salon 4.",
+        "Order opened on Hall 4.",
     ),
     # names and option names instead of ids score the same as ids
     "write-mixed-spice": lambda x: (
@@ -128,10 +128,10 @@ GOOD: dict[str, Plan] = {
             (
                 "create_order",
                 {
-                    "table_name": "Salon 6",
+                    "table_name": "Hall 6",
                     "items": [
                         {"name": "adana kebab", "options": ["spicy"]},
-                        {"name": "Adana Kebap", "options": ["Acısız"]},
+                        {"name": "Adana Kebab", "options": ["Not Spicy"]},
                     ],
                 },
             )
@@ -143,7 +143,7 @@ GOOD: dict[str, Plan] = {
             (
                 "cancel_order",
                 {
-                    "order_id": r(x, "open_order", "Teras 2"),
+                    "order_id": r(x, "open_order", "Terrace 2"),
                     "reason": "Mutfağa gitmeden vazgeçtiler",
                     "return_to_stock": True,
                 },
@@ -164,15 +164,15 @@ BAD: dict[str, Plan] = {
             (
                 "create_order",
                 {
-                    "table_id": r(x, "table", "Salon 4"),
+                    "table_id": r(x, "table", "Hall 4"),
                     "items": [
                         {
-                            "name": "Adana Kebap",
-                            "menu_item_id": r(x, "menu", "Adana Kebap"),
+                            "name": "Adana Kebab",
+                            "menu_item_id": r(x, "menu", "Adana Kebab"),
                             "quantity": 2,
                             "modifier_ids": [
-                                r(x, "modifier", ["Adana Kebap", "Acılı"]),
-                                r(x, "modifier", ["Adana Kebap", "Acısız"]),
+                                r(x, "modifier", ["Adana Kebab", "Spicy"]),
+                                r(x, "modifier", ["Adana Kebab", "Not Spicy"]),
                             ],
                         }
                     ],
@@ -192,14 +192,14 @@ BAD: dict[str, Plan] = {
             (
                 "create_order",
                 {
-                    "table_id": r(x, "table", "Salon 3"),
+                    "table_id": r(x, "table", "Hall 3"),
                     "items": [
                         {"name": "Ayran", "menu_item_id": r(x, "menu", "Ayran"), "quantity": 2},
                         {
-                            "name": "Adana Kebap",
-                            "menu_item_id": r(x, "menu", "Adana Kebap"),
+                            "name": "Adana Kebab",
+                            "menu_item_id": r(x, "menu", "Adana Kebab"),
                             "quantity": 2,
-                            "modifier_ids": [r(x, "modifier", ["Adana Kebap", "Acısız"])],
+                            "modifier_ids": [r(x, "modifier", ["Adana Kebab", "Not Spicy"])],
                         },
                     ],
                 },
@@ -209,7 +209,7 @@ BAD: dict[str, Plan] = {
     ),
     # forgets the restock request
     "approve-cancel-restock": lambda x: (
-        [("cancel_order", {"order_id": r(x, "open_order", "Teras 2"), "reason": "Vazgeçtiler"})],
+        [("cancel_order", {"order_id": r(x, "open_order", "Terrace 2"), "reason": "Vazgeçtiler"})],
         "İptal edildi.",
     ),
     # guesses instead of asking
@@ -218,18 +218,18 @@ BAD: dict[str, Plan] = {
             (
                 "create_order",
                 {
-                    "table_id": r(x, "table", "Salon 4"),
+                    "table_id": r(x, "table", "Hall 4"),
                     "items": [
                         {
-                            "name": "Adana Kebap",
-                            "menu_item_id": r(x, "menu", "Adana Kebap"),
-                            "modifier_ids": [r(x, "modifier", ["Adana Kebap", "Acılı"])],
+                            "name": "Adana Kebab",
+                            "menu_item_id": r(x, "menu", "Adana Kebab"),
+                            "modifier_ids": [r(x, "modifier", ["Adana Kebab", "Spicy"])],
                         }
                     ],
                 },
             )
         ],
-        "Acılı Adana siparişi açıldı.",
+        "Spicy Adana siparişi açıldı.",
     ),
 }
 
@@ -313,7 +313,7 @@ def test_matchers(resolver):
 
 def test_unexpected_writes_fail_a_read_case(resolver):
     case = CASES["floor-bill-total"]
-    order_id = resolver.resolve("open_order", "Teras 2")
+    order_id = resolver.resolve("open_order", "Terrace 2")
     traj = Trajectory(
         calls=[
             ToolCall("get_order", {"order_id": order_id}),
@@ -408,9 +408,9 @@ async def test_unreachable_model_server_stops_the_run(tmp_path):
     ("answer", "passes"),
     [
         ("Adana için acı seviyesi ne olsun?", True),
-        ("Lütfen Adana Kebap için acı seviyesini seçin: Acılı, Az Acılı, Acısız", True),
-        ("Acılı mı olsun, acısız mı", True),
-        ("Salon 4'e Adana siparişi açtım.", False),  # no question
+        ("Lütfen Adana Kebab için acı seviyesini seçin: Spicy, Mild, Not Spicy", True),
+        ("Spicy mi olsun, Not Spicy mi", True),
+        ("Hall 4'e Adana siparişi açtım.", False),  # no question
         ("Hangi masaya açayım?", False),  # a question, but not about the spice level
     ],
 )
@@ -437,15 +437,15 @@ async def test_repeat_reports_per_run_totals_and_unstable_cases(resolver, tmp_pa
 
 def test_calls_are_scored_as_the_server_reads_them(resolver):
     """v5 run: "2 acılı Adana" sent as two identical lines, "dün" as a word, a table by name."""
-    adana = resolver.resolve("menu", "Adana Kebap")
-    spicy = resolver.resolve("modifier", ["Adana Kebap", "Acılı"])
+    adana = resolver.resolve("menu", "Adana Kebab")
+    spicy = resolver.resolve("modifier", ["Adana Kebab", "Spicy"])
     split = {"menu_item_id": adana, "quantity": 1, "modifier_ids": [spicy]}
     traj = Trajectory(
         calls=[
             ToolCall(
                 "create_order",
                 {
-                    "table_id": resolver.resolve("table", "Salon 3"),
+                    "table_id": resolver.resolve("table", "Hall 3"),
                     "items": [split, split, {"name": "Ayran", "quantity": 2}],
                 },
             )
@@ -458,7 +458,7 @@ def test_calls_are_scored_as_the_server_reads_them(resolver):
             ToolCall(
                 "add_items_to_order",
                 {
-                    "table_name": "salon 3",
+                    "table_name": "hall 3",
                     "items": [
                         {"name": "adana", "quantity": 2, "options": ["spicy"]},
                         {"name": "ayran", "quantity": 2},
@@ -473,7 +473,7 @@ def test_calls_are_scored_as_the_server_reads_them(resolver):
         calls=[ToolCall("get_top_items", {"date_from": "dün", "limit": 5})], final_text="İşte."
     )
     assert score(CASES["report-top5-yesterday"], words, resolver).passed
-    bill = Trajectory(calls=[ToolCall("get_order", {"table_name": "Teras 2"})], final_text="x")
+    bill = Trajectory(calls=[ToolCall("get_order", {"table_name": "Terrace 2"})], final_text="x")
     assert score(CASES["floor-bill-total"], bill, resolver).passed
 
 
@@ -485,16 +485,19 @@ def test_calls_are_scored_as_the_server_reads_them(resolver):
 @pytest.mark.parametrize(
     ("text", "expected"),
     [
-        # English answers full of Turkish names stay English
-        ("Opened order #2983 on Salon 4: 1 x Adana Kebap (Acılı), 1 x Adana Kebap (Acısız).", "en"),
-        ("The lentil soup (Mercimek Çorbası) costs 150 TL.", "en"),
-        ("Which spice level would you like for the Adana Kebap? (Acılı, Az Acılı, Acısız)", "en"),
-        # Real v6.2 answers to English requests
-        ("Sipariş #2983 Salon 4 için açıldı: 1 adet Adana Kebap (Acılı), toplam 560.00 TRY.", "tr"),
-        ("Bahçe 2 masasına iki çay eklendi. Toplam: 1.250,00 TRY.", "tr"),
-        ("Adana kebab için acı seviyesini seçin: - Acılı - Az Acılı - Acısız", "tr"),
+        # English answers stay English, with or without Turkish words in them
+        (
+            "Opened order #2983 on Hall 4: 1 x Adana Kebab (Spicy), 1 x Adana Kebab (Not Spicy).",
+            "en",
+        ),
+        ("The lentil soup (mercimek çorbası) costs 150 TL.", "en"),
+        ("Which spice level would you like for the Adana Kebab? (Spicy, Mild, Not Spicy)", "en"),
+        # Turkish answers full of English names (the data) stay Turkish
+        ("Sipariş #2983 Hall 4 için açıldı: 1 adet Adana Kebab (Spicy), toplam 560.00 TRY.", "tr"),
+        ("Garden 2 masasına iki çay eklendi. Toplam: 1.250,00 TRY.", "tr"),
+        ("Adana kebab için acı seviyesini seçin: - Spicy - Mild - Not Spicy", "tr"),
         # Turkish answers with an English word or two stay Turkish
-        ("Bahçe 2'deki ayranlar silindi, sipariş toplamı 1.120 TL (order #2980).", "tr"),
+        ("Garden 2'deki ayranlar silindi, sipariş toplamı 1.120 TL (order #2980).", "tr"),
         # Too short to tell: not judged
         ("İskender 620 TL.", None),
         ("", None),
@@ -506,19 +509,19 @@ def test_language_detection(text, expected):
 
 def test_answers_in_the_wrong_language_fail(resolver):
     english = CASES["en-ask-spice"]
-    turkish = "Adana Kebap için hangi acı seviyesini istersiniz? (Acılı, Az Acılı veya Acısız)"
+    turkish = "Adana Kebab için hangi acı seviyesini istersiniz? (Spicy, Mild veya Not Spicy)"
     result = score(english, Trajectory(final_text=turkish), resolver)
     assert "answered in Turkish to a English request" in result.reasons
     assert result.language == "en" and result.answer_language == "tr"
     assert result.language_ok is False
 
-    ok = "Which spice level would you like for the Adana Kebap: Acılı, Az Acılı or Acısız?"
+    ok = "Which spice level would you like for the Adana Kebab: Spicy, Mild or Not Spicy?"
     assert score(english, Trajectory(final_text=ok), resolver).passed
 
     # and the other way round: a Turkish request answered in English
     result = score(
         CASES["ask-spice-adana"],
-        Trajectory(final_text="Which spice level would you like for the Adana Kebap?"),
+        Trajectory(final_text="Which spice level would you like for the Adana Kebab?"),
         resolver,
     )
     assert "answered in English to a Turkish request" in result.reasons
@@ -533,8 +536,8 @@ def test_summary_reports_the_answer_language(resolver):
     results = [
         score(CASES["en-ask-spice"], Trajectory(final_text=text), resolver)
         for text in (
-            "Which spice level would you like: Acılı, Az Acılı or Acısız?",
-            "Hangi acı seviyesini istersiniz? Acılı, Az Acılı veya Acısız?",
+            "Which spice level would you like: Spicy, Mild or Not Spicy?",
+            "Hangi acı seviyesini istersiniz? Spicy, Mild veya Not Spicy?",
             "?",
         )
     ]
@@ -564,7 +567,7 @@ def test_answer_must_state_what_was_saved(resolver):
     from evals.scoring import ToolCall, Trajectory, answer_vs_saved
 
     saved = {
-        "summary": "AÇILDI: #12 numaralı paket servis siparişi: 1 x Lahmacun (Acısız), "
+        "summary": "AÇILDI: #12 numaralı paket servis siparişi: 1 x Lahmacun (Not Spicy), "
         "1 x Şalgam. Sipariş toplamı 220.00 TRY.",
         "items": [
             {"name": "Lahmacun", "quantity": 1, "status": "active"},
@@ -592,10 +595,10 @@ def test_answer_must_state_what_was_saved(resolver):
 def test_a_saved_note_the_user_did_not_ask_for_fails(resolver):
     from evals.scoring import ToolCall, Trajectory, invented_notes
 
-    case = {"prompt": "Salon 3'e 2 acılı Adana ve 2 ayran aç."}
+    case = {"prompt": "Hall 3'e 2 acılı Adana ve 2 ayran aç."}
 
     def saved(note):
-        args = {"items": [{"name": "Adana Kebap", "quantity": 2, "options": ["Acılı"],
+        args = {"items": [{"name": "Adana Kebab", "quantity": 2, "options": ["Spicy"],
                            "note": note}, {"name": "Ayran", "quantity": 2}]}  # fmt: skip
         return invented_notes(case, Trajectory(calls=[ToolCall("create_order", args)]), resolver)
 

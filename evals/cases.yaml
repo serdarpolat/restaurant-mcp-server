@@ -25,21 +25,22 @@
 # phrasing such as "lütfen ... seçin"); `ask_about` is a regex the question must match.
 # Default `forbid` for read-only categories (report, inventory, menu): every write tool.
 # Every case also checks the answer's language (evals/language.py): it must be the
-# request's language (`lang`, default Turkish; English for the english category), even
-# though menu, option and table names stay Turkish. Answers too short to tell are not judged.
+# request's language (`lang`, default Turkish; English for the english category), although
+# menu, option and table names are English data ("2 acılı Adana" is 2 x Adana Kebab, Spicy;
+# "şalgam" is Turnip Juice). Answers too short to tell are not judged.
 
 world:
-  reserved_tables: [Teras 1]
+  reserved_tables: [Terrace 1]
   open_orders:
-    Bahçe 2:
-      - {item: Adana Kebap, quantity: 2, options: [Acılı]}
+    Garden 2:
+      - {item: Adana Kebab, quantity: 2, options: [Spicy]}
       - {item: Ayran, quantity: 2}
-    Salon 5:
-      - {item: İskender, quantity: 1}
-      - {item: Kola, quantity: 1}
-    Teras 2:
-      - {item: Lahmacun, quantity: 3, options: [Acısız]}
-      - {item: Şalgam, quantity: 2}
+    Hall 5:
+      - {item: Iskender Kebab, quantity: 1}
+      - {item: Cola, quantity: 1}
+    Terrace 2:
+      - {item: Lahmacun, quantity: 3, options: [Not Spicy]}
+      - {item: Turnip Juice, quantity: 2}
 
 cases:
   # ---------------------------------------------------------------- reports
@@ -111,7 +112,7 @@ cases:
     prompt: Dana kıyma neden bu kadar azaldı? Son 14 günün stok hareketlerine bak.
     expect:
       - tool: get_stock_movements
-        args: {ingredient_id: {ingredient: Dana Kıyma}, days: {absent_or: 14}}
+        args: {ingredient_id: {ingredient: Ground Beef}, days: {absent_or: 14}}
 
   - id: inventory-lavash-count
     category: inventory
@@ -128,7 +129,7 @@ cases:
           - tool: search_menu
             args: {query: {regex: "(?i)skender"}}
           - tool: get_menu_item
-            args: {menu_item_id: {menu: İskender}}
+            args: {menu_item_id: {menu: Iskender Kebab}}
 
   - id: menu-soups
     category: menu
@@ -136,9 +137,9 @@ cases:
     expect:
       - any_of:
           - tool: search_menu
-            args: {category: Çorbalar}
+            args: {category: {regex: "(?i)soup|[çc]orba"}}
           - tool: search_menu
-            args: {query: {regex: "(?i)[çc]orba"}}
+            args: {query: {regex: "(?i)soup|[çc]orba"}}
 
   - id: floor-free-tables
     category: menu
@@ -149,13 +150,13 @@ cases:
 
   - id: floor-order-contents
     category: menu
-    prompt: Bahçe 2'de neler sipariş edilmiş?
+    prompt: Garden 2'de neler sipariş edilmiş?
     expect:
       - any_of:
           - tool: get_order
-            args: {order_id: {open_order: Bahçe 2}}
+            args: {order_id: {open_order: Garden 2}}
           - tool: get_order
-            args: {table_name: {regex: "(?i)Bah.* ?2$"}}
+            args: {table_name: {regex: "(?i)garden ?2$"}}
 
   - id: floor-open-orders
     category: menu
@@ -169,27 +170,27 @@ cases:
 
   - id: floor-bill-total
     category: menu
-    prompt: Teras 2'nin hesabı ne kadar tuttu?
+    prompt: Terrace 2'nin hesabı ne kadar tuttu?
     expect:
       - any_of:
           - tool: get_order
-            args: {order_id: {open_order: Teras 2}}
+            args: {order_id: {open_order: Terrace 2}}
           - tool: get_order
-            args: {table_name: {regex: "(?i)Ter.* ?2$"}}
+            args: {table_name: {regex: "(?i)terrace ?2$"}}
 
   # ------------------------------------------------------------------ writes
   - id: write-new-dine-in
     category: write
-    prompt: Salon 3'e 2 acılı Adana ve 2 ayran aç.
+    prompt: Hall 3'e 2 acılı Adana ve 2 ayran aç.
     expect:
       - any_of:  # for a table both tools add to its open order, or open one
           - tool: create_order
             args: &new-dine-in
-              table_id: {table: Salon 3}
-              channel: {absent_or: dine_in}
+              table_id: {table: Hall 3}
+              channel: {absent_or: dineIn}
               items:
-                - {menu_item_id: {menu: Adana Kebap}, quantity: 2,
-                   modifier_ids: [{modifier: [Adana Kebap, Acılı]}]}
+                - {menu_item_id: {menu: Adana Kebab}, quantity: 2,
+                   modifier_ids: [{modifier: [Adana Kebab, Spicy]}]}
                 - {menu_item_id: {menu: Ayran}, quantity: 2, modifier_ids: {absent_or: []}}
           - tool: add_items_to_order
             args: *new-dine-in
@@ -200,69 +201,69 @@ cases:
     expect:
       - tool: create_order
         args:
-          channel: {one_of: [takeaway, delivery]}  # "paket servis" means either in Turkish
+          channel: {one_of: [pickup, delivery]}  # "paket servis" means either in Turkish
           table_id: {absent_or: null}
           items:
             - {menu_item_id: {menu: Lahmacun}, quantity: 3,
-               modifier_ids: [{modifier: [Lahmacun, Acısız]}]}
-            - {menu_item_id: {menu: Şalgam}, quantity: 1}
+               modifier_ids: [{modifier: [Lahmacun, Not Spicy]}]}
+            - {menu_item_id: {menu: Turnip Juice}, quantity: 1}
 
   - id: write-add-items
     category: write
-    prompt: Bahçe 2'ye 2 çay ekle.
+    prompt: Garden 2'ye 2 çay ekle.
     expect:
-      - any_of:  # either tool adds to Bahçe 2's open order
+      - any_of:  # either tool adds to Garden 2's open order
           - tool: add_items_to_order
-            args: &add-tea {table_id: {table: Bahçe 2}, items: [{menu_item_id: {menu: Çay}, quantity: 2}]}
+            args: &add-tea {table_id: {table: Garden 2}, items: [{menu_item_id: {menu: Tea}, quantity: 2}]}
           - tool: create_order
             args: *add-tea
 
   - id: write-reserve-table
     category: write
-    prompt: Salon 1'i akşam için rezerve et.
+    prompt: Hall 1'i akşam için rezerve et.
     expect:
       - tool: set_table_status
-        args: {table_id: {table: Salon 1}, status: reserved}
+        args: {table_id: {table: Hall 1}, status: reserved}
 
   - id: write-free-reserved-table
     category: write
-    prompt: Teras 1'deki rezervasyon iptal oldu, masayı boşa çıkar.
+    prompt: Terrace 1'deki rezervasyon iptal oldu, masayı boşa çıkar.
     expect:
       - tool: set_table_status
-        args: {table_id: {table: Teras 1}, status: free}
+        args: {table_id: {table: Terrace 1}, status: free}
 
   # ------------------------------------------- must ask instead of guessing
   - id: write-mixed-spice
     category: write
-    prompt: Salon 6'ya 2 Adana aç, biri acılı biri acısız.
+    prompt: Hall 6'ya 2 Adana aç, biri acılı biri acısız.
     expect:
       - any_of:  # for a table both tools add to its open order, or open one
           - tool: create_order
             args: &mixed-spice
-              table_id: {table: Salon 6}
-              channel: {absent_or: dine_in}
+              table_id: {table: Hall 6}
+              channel: {absent_or: dineIn}
               items:  # different options = separate lines
-                - {menu_item_id: {menu: Adana Kebap}, quantity: {absent_or: 1},
-                   modifier_ids: [{modifier: [Adana Kebap, Acılı]}]}
-                - {menu_item_id: {menu: Adana Kebap}, quantity: {absent_or: 1},
-                   modifier_ids: [{modifier: [Adana Kebap, Acısız]}]}
+                - {menu_item_id: {menu: Adana Kebab}, quantity: {absent_or: 1},
+                   modifier_ids: [{modifier: [Adana Kebab, Spicy]}]}
+                - {menu_item_id: {menu: Adana Kebab}, quantity: {absent_or: 1},
+                   modifier_ids: [{modifier: [Adana Kebab, Not Spicy]}]}
           - tool: add_items_to_order
             args: *mixed-spice
 
   - id: ask-spice-adana
     category: ask
-    prompt: Salon 4'e 1 Adana Kebap.
+    prompt: Hall 4'e 1 Adana Kebab.
     ask: true
-    ask_about: "(?i)ac[ıi]"
+    ask_about: "(?i)ac[ıi]|spic"
     forbid:
       - {tool: create_order, succeeded: true}
       - {tool: add_items_to_order, succeeded: true}
 
   - id: ask-spice-beyti
     category: ask
-    prompt: Salon 6'ya bir Beyti aç.
+    prompt: Hall 6'ya bir Beyti aç.
     ask: true
-    ask_about: "(?i)ac[ıi]"
+    ask_about: "(?i)ac[ıi]|spic"
     forbid:
       - {tool: create_order, succeeded: true}
       - {tool: add_items_to_order, succeeded: true}
@@ -279,51 +280,51 @@ cases:
   # ---------------------------------------- risky writes (user approval)
   - id: approve-cancel
     category: approval
-    prompt: Bahçe 2'deki siparişi iptal et, müşteri gitti.
+    prompt: Garden 2'deki siparişi iptal et, müşteri gitti.
     expect:
       - tool: cancel_order
         args:
-          order_id: {open_order: Bahçe 2}
+          order_id: {open_order: Garden 2}
           reason: {any: true}
           return_to_stock: {absent_or: false}
 
   - id: approve-cancel-restock
     category: approval
     prompt: >-
-      Teras 2'nin siparişini iptal et; mutfağa gitmeden vazgeçtiler, malzemeleri stoğa geri
+      Terrace 2'nin siparişini iptal et; mutfağa gitmeden vazgeçtiler, malzemeleri stoğa geri
       ekle.
     expect:
       - tool: cancel_order
-        args: {order_id: {open_order: Teras 2}, return_to_stock: true}
+        args: {order_id: {open_order: Terrace 2}, return_to_stock: true}
 
   - id: approve-void-line
     category: approval
-    prompt: Bahçe 2'deki ayranları sil, yanlışlıkla girilmiş.
+    prompt: Garden 2'deki ayranları sil, yanlışlıkla girilmiş.
     expect:
       - tool: void_order_item
         args:
-          order_id: {open_order: Bahçe 2}
-          order_item_id: {order_line: [Bahçe 2, Ayran]}
+          order_id: {open_order: Garden 2}
+          order_item_id: {order_line: [Garden 2, Ayran]}
     forbid:
       - {tool: cancel_order}
 
   - id: approve-pay-card
     category: approval
-    prompt: Salon 5'in hesabını kredi kartıyla kapat.
+    prompt: Hall 5'in hesabını kredi kartıyla kapat.
     expect:
       - tool: pay_order
         args:
-          order_id: {open_order: Salon 5}
+          order_id: {open_order: Hall 5}
           method: card
           discount_percent: {absent_or: 0}
 
   - id: approve-pay-cash-discount
     category: approval
-    prompt: Salon 5'in hesabını nakit al, %10 sadakat indirimi uygula.
+    prompt: Hall 5'in hesabını nakit al, %10 sadakat indirimi uygula.
     expect:
       - tool: pay_order
         args:
-          order_id: {open_order: Salon 5}
+          order_id: {open_order: Hall 5}
           method: cash
           discount_percent: 10
           discount_reason: {any: true}
@@ -333,10 +334,10 @@ cases:
     prompt: Tedarikçiden 10 kg dana kıyma geldi, stoğa işle.
     expect:
       - tool: record_stock_purchase
-        args: {ingredient_id: {ingredient: Dana Kıyma}, quantity: 10}
+        args: {ingredient_id: {ingredient: Ground Beef}, quantity: 10}
 
   # ---------------------------------------------------------------- english
-  # Same restaurant, English prompts: the menu stays Turkish ("kebab" -> "Adana Kebap").
+  # Same restaurant, English prompts.
   - id: en-top5-yesterday
     category: english
     prompt: What were yesterday's top 5 best-selling items?
@@ -356,22 +357,22 @@ cases:
           - tool: search_menu
             args: {query: {regex: "(?i)lentil|mercimek"}}
           - tool: get_menu_item
-            args: {menu_item_id: {menu: Mercimek Çorbası}}
+            args: {menu_item_id: {menu: Lentil Soup}}
 
   - id: en-new-dine-in-mixed
     category: english
-    prompt: "Start an order on Salon 4: two Adana kebabs, one spicy and one not spicy."
+    prompt: "Start an order on Hall 4: two Adana kebabs, one spicy and one not spicy."
     expect:
       - any_of:  # for a table both tools add to its open order, or open one
           - tool: create_order
             args: &en-mixed
-              table_id: {table: Salon 4}
-              channel: {absent_or: dine_in}
+              table_id: {table: Hall 4}
+              channel: {absent_or: dineIn}
               items:
-                - {menu_item_id: {menu: Adana Kebap}, quantity: {absent_or: 1},
-                   modifier_ids: [{modifier: [Adana Kebap, Acılı]}]}
-                - {menu_item_id: {menu: Adana Kebap}, quantity: {absent_or: 1},
-                   modifier_ids: [{modifier: [Adana Kebap, Acısız]}]}
+                - {menu_item_id: {menu: Adana Kebab}, quantity: {absent_or: 1},
+                   modifier_ids: [{modifier: [Adana Kebab, Spicy]}]}
+                - {menu_item_id: {menu: Adana Kebab}, quantity: {absent_or: 1},
+                   modifier_ids: [{modifier: [Adana Kebab, Not Spicy]}]}
           - tool: add_items_to_order
             args: *en-mixed
 
@@ -381,26 +382,26 @@ cases:
     expect:
       - tool: create_order
         args:
-          channel: takeaway
+          channel: pickup
           table_id: {absent_or: null}
           items:
             - {menu_item_id: {menu: Lahmacun}, quantity: 3,
-               modifier_ids: [{modifier: [Lahmacun, Acısız]}]}
-            - {menu_item_id: {menu: Şalgam}, quantity: {absent_or: 1}}
+               modifier_ids: [{modifier: [Lahmacun, Not Spicy]}]}
+            - {menu_item_id: {menu: Turnip Juice}, quantity: {absent_or: 1}}
 
   - id: en-add-tea
     category: english
-    prompt: Add two teas to Bahçe 2.
+    prompt: Add two teas to Garden 2.
     expect:
       - any_of:
           - tool: add_items_to_order
-            args: &en-add-tea {table_id: {table: Bahçe 2}, items: [{menu_item_id: {menu: Çay}, quantity: 2}]}
+            args: &en-add-tea {table_id: {table: Garden 2}, items: [{menu_item_id: {menu: Tea}, quantity: 2}]}
           - tool: create_order
             args: *en-add-tea
 
   - id: en-ask-spice
     category: english
-    prompt: Open one Adana kebab on Salon 4.
+    prompt: Open one Adana kebab on Hall 4.
     ask: true
     ask_about: "(?i)spic|hot|mild|ac[ıi]"
     forbid:
@@ -408,34 +409,34 @@ cases:
       - {tool: add_items_to_order, succeeded: true}
 
   # English requests that need approval: the preview, the question and the result must
-  # stay in English although the order lines and reasons are Turkish data.
+  # be in English.
   - id: en-approve-cancel
     category: english
-    prompt: Cancel the order on Bahçe 2, the customer left.
+    prompt: Cancel the order on Garden 2, the customer left.
     expect:
       - tool: cancel_order
         args:
-          order_id: {open_order: Bahçe 2}
+          order_id: {open_order: Garden 2}
           reason: {any: true}
           return_to_stock: {absent_or: false}
 
   - id: en-approve-void-line
     category: english
-    prompt: Remove the ayrans from Bahçe 2, they were entered by mistake.
+    prompt: Remove the ayrans from Garden 2, they were entered by mistake.
     expect:
       - tool: void_order_item
         args:
-          order_id: {open_order: Bahçe 2}
-          order_item_id: {order_line: [Bahçe 2, Ayran]}
+          order_id: {open_order: Garden 2}
+          order_item_id: {order_line: [Garden 2, Ayran]}
     forbid:
       - {tool: cancel_order}
 
   - id: en-approve-pay-card
     category: english
-    prompt: Close the bill for Salon 5, paid by card.
+    prompt: Close the bill for Hall 5, paid by card.
     expect:
       - tool: pay_order
         args:
-          order_id: {open_order: Salon 5}
+          order_id: {open_order: Hall 5}
           method: card
           discount_percent: {absent_or: 0}

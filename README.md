@@ -349,11 +349,16 @@ An older demo database is rebuilt automatically when the schema changes.
 ## Evals: does the model pick the right tool?
 
 `evals/` holds 31 Turkish requests a restaurant's staff would actually type, from reports
-("Dün en çok satan 5 ürün hangileriydi?") to orders ("Salon 3'e 2 acılı Adana ve 2 ayran aç.")
-and risky actions ("Teras 2'nin siparişini iptal et; malzemeleri stoğa geri ekle."), plus
-6 English requests against the same Turkish menu ("Start an order on Salon 4: two Adana
+("Dün en çok satan 5 ürün hangileriydi?") to orders ("Hall 3'e 2 acılı Adana ve 2 ayran aç.")
+and risky actions ("Terrace 2'nin siparişini iptal et; malzemeleri stoğa geri ekle."), plus
+English requests against the same restaurant ("Start an order on Hall 4: two Adana
 kebabs, one spicy and one not spicy."). The comparison below uses the 30 Turkish cases every
 version ran.
+
+The menu, options and tables are English data now, and the staff in these cases still write
+Turkish: "2 acılı Adana" has to become 2 x Adana Kebab, Spicy. The results below were
+measured before that translation, when the data was Turkish too ("Salon 3", "Acılı"); they
+have not been run again since.
 
 Each request runs as a real agent loop: the model gets the MCP server's tools (20 when
 these runs were made, before the analytics tools), calls as
@@ -362,7 +367,7 @@ many as it needs (look up the menu, find the table, then order), and every call 
 - **Same world every run.** Each case starts from a fresh copy of one fixed restaurant
   (30 days of history, the same three open tables), so runs are comparable.
 - **Arguments are checked, not just tool names.** Expected values are written as references
-  (`{menu: Adana Kebap}`, `{open_order: Bahçe 2}`, `{date: -1}`) and resolved against the
+  (`{menu: Adana Kebab}`, `{open_order: Garden 2}`, `{date: -1}`) and resolved against the
   database, so "yesterday" and ids are exact.
 - **What the user is told is checked.** Quantities in the final answer must match what the
   server saved: "3 acısız lahmacun" when one was saved fails the case, and so does a saved
