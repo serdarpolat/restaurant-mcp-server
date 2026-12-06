@@ -230,6 +230,14 @@ _TEXT: dict[str, dict[str, str]] = {
         "en": "Close order #{order_id} ({where}): charge {due} by {method}",
         "tr": "#{order_id} numaralı sipariş ({where}) kapatılacak: {method} ile {due} alınacak",
     },
+    "pay_tip": {"en": " plus a {tip} tip", "tr": " + {tip} bahşiş"},
+    "progress": {
+        "en": "Order #{order_id} ({where}): {what} marked as {stage}.",
+        "tr": "#{order_id} numaralı sipariş ({where}): {what} {stage} olarak işaretlendi.",
+    },
+    "progress_all": {"en": "all items", "tr": "tüm ürünler"},
+    "stage_ready": {"en": "ready", "tr": "hazır"},
+    "stage_served": {"en": "served", "tr": "servis edildi"},
     "pay_discount": {
         "en": " after {percent}% discount ({reason})",
         "tr": " (%{percent} indirim sonrası; sebep: {reason})",

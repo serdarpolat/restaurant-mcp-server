@@ -3,7 +3,7 @@ from decimal import Decimal
 
 from sqlmodel import Session, func, select
 
-from pos_api.db.models import Ingredient, StockMovement, StockReason
+from pos_api.db.models import Ingredient, StockMovement, StockReason, Supplier
 from pos_api.errors import NotFound
 from pos_api.schemas import IngredientRead, PurchaseCreate
 from pos_api.services import audit
@@ -25,7 +25,7 @@ def _usage_by_ingredient(session: Session) -> dict[int, Decimal]:
     return {i: -Decimal(str(total)) / USAGE_WINDOW_DAYS for i, total in rows}
 
 
-def to_read(ing: Ingredient, avg_usage: Decimal) -> IngredientRead:
+def to_read(ing: Ingredient, avg_usage: Decimal, supplier: str | None = None) -> IngredientRead:
     avg = avg_usage.quantize(Decimal("0.001"))
     return IngredientRead(
         id=ing.id,
@@ -37,13 +37,17 @@ def to_read(ing: Ingredient, avg_usage: Decimal) -> IngredientRead:
         below_reorder=ing.stock_qty < ing.reorder_level,
         avg_daily_usage=avg,
         days_of_cover=round(float(ing.stock_qty / avg), 1) if avg > 0 else None,
+        supplier=supplier,
     )
 
 
 def list_ingredients(session: Session) -> list[IngredientRead]:
     usage = _usage_by_ingredient(session)
     ingredients = session.exec(select(Ingredient).order_by(Ingredient.name)).all()
-    return [to_read(i, usage.get(i.id, Decimal(0))) for i in ingredients]
+    suppliers = {s.id: s.name for s in session.exec(select(Supplier)).all()}
+    return [
+        to_read(i, usage.get(i.id, Decimal(0)), suppliers.get(i.supplier_id)) for i in ingredients
+    ]
 
 
 def add_purchase(session: Session, data: PurchaseCreate, actor: str) -> IngredientRead:
@@ -58,6 +62,7 @@ def add_purchase(session: Session, data: PurchaseCreate, actor: str) -> Ingredie
             reason=StockReason.purchase,
             note=data.note,
             created_at=now(),
+            unit_cost=data.unit_cost or ing.unit_cost,
         )
     )
     audit.record(session, actor, "add_purchase", data.model_dump())

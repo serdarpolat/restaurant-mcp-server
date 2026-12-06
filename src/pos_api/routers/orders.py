@@ -22,6 +22,7 @@ from pos_api.schemas import (
     OrderSummary,
     PaymentRead,
     PayRequest,
+    ProgressRequest,
     ReasonRequest,
 )
 from pos_api.services import orders as service
@@ -46,7 +47,19 @@ def _summary(session, o: Order) -> dict:
         "subtotal": o.subtotal,
         "discount": o.discount,
         "total": o.total,
+        "source": o.source,
+        "guest_count": o.guest_count,
+        "tip": o.tip,
+        "delivery_fee": o.delivery_fee,
     }
+
+
+def _kitchen_status(i) -> str:
+    if i.status != "active":
+        return "void"
+    if i.served_at:
+        return "served"
+    return "ready" if i.ready_at else "preparing"
 
 
 def to_read(session, o: Order) -> OrderRead:
@@ -62,15 +75,30 @@ def to_read(session, o: Order) -> OrderRead:
             note=i.note,
             status=i.status,
             void_reason=i.void_reason,
+            kitchen_status=_kitchen_status(i),
+            ordered_at=to_local(i.ordered_at) if i.ordered_at else None,
+            ready_at=to_local(i.ready_at) if i.ready_at else None,
+            served_at=to_local(i.served_at) if i.served_at else None,
         )
         for i in o.items
     ]
+    active = [i for i in items if i.status == "active"]
+    courier = session.get(Staff, o.courier_id) if o.courier_id else None
     payments = [
         PaymentRead(method=p.method, amount=p.amount, paid_at=to_local(p.paid_at))
         for p in o.payments
     ]
     return OrderRead(
-        **_summary(session, o), discount_reason=o.discount_reason, items=items, payments=payments
+        **_summary(session, o),
+        discount_reason=o.discount_reason,
+        items=items,
+        payments=payments,
+        tax=o.tax,
+        commission=o.commission,
+        delivery_zone=o.delivery_zone,
+        courier=courier.name if courier else None,
+        delivered_at=to_local(o.delivered_at) if o.delivered_at else None,
+        all_served=bool(active) and all(i.kitchen_status == "served" for i in active),
     )
 
 
@@ -121,6 +149,13 @@ def void_item(
     return to_read(
         session,
         service.void_item(session, order_id, item_id, body.reason, actor, body.return_to_stock),
+    )
+
+
+@router.post("/{order_id}/progress", response_model=OrderRead)
+def set_progress(order_id: int, body: ProgressRequest, session: SessionDep, actor: ActorDep):
+    return to_read(
+        session, service.set_progress(session, order_id, body.stage, body.item_ids, actor)
     )
 
 

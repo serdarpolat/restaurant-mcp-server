@@ -2,15 +2,17 @@
 
 from datetime import date, datetime
 from decimal import Decimal
-from typing import Annotated
+from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, PlainSerializer
 
 from pos_api.db.models import (
     OrderChannel,
     OrderItemStatus,
+    OrderSource,
     OrderStatus,
     PaymentMethod,
+    ReservationStatus,
     StaffRole,
     StockReason,
     TableStatus,
@@ -34,6 +36,7 @@ class StaffRead(Schema):
     name: str
     role: StaffRole
     is_active: bool
+    hourly_wage: Money = Decimal(0)
 
 
 # ---------- Customers ----------
@@ -45,6 +48,8 @@ class UserRead(Schema):
     name: str
     email: str | None
     created_at: datetime
+    district: str | None = None
+    marketing_opt_in: bool = False
 
 
 # ---------- Menu ----------
@@ -78,10 +83,23 @@ class MenuItemRead(Schema):
     category: str
     is_active: bool
     has_options: bool = False
+    station: str = ""
+    prep_minutes: int = 0
+    is_vegetarian: bool = False
+    allergens: str = ""
+
+
+class RecipeLine(BaseModel):
+    ingredient: str
+    quantity: Qty
+    unit: str
+    cost: Money
 
 
 class MenuItemDetail(MenuItemRead):
     modifier_groups: list[ModifierGroupRead]
+    cost: Money = Decimal(0)  # ingredient cost of one portion
+    recipe: list[RecipeLine] = []
 
 
 # ---------- Tables ----------
@@ -114,6 +132,11 @@ class OrderItemRead(Schema):
     note: str
     status: OrderItemStatus
     void_reason: str | None
+    # preparing -> ready (the kitchen finished) -> served (reached the guest); or void
+    kitchen_status: str = "preparing"
+    ordered_at: datetime | None = None
+    ready_at: datetime | None = None
+    served_at: datetime | None = None
 
 
 class PaymentRead(Schema):
@@ -134,10 +157,21 @@ class OrderSummary(Schema):
     subtotal: Money
     discount: Money
     total: Money
+    source: OrderSource = OrderSource.in_store
+    guest_count: int | None = None
+    tip: Money = Decimal(0)
+    delivery_fee: Money = Decimal(0)
 
 
 class OrderRead(OrderSummary):
     discount_reason: str | None
+    tax: Money = Decimal(0)
+    commission: Money = Decimal(0)
+    delivery_zone: str | None = None
+    courier: str | None = None
+    delivered_at: datetime | None = None
+    # Dine-in at a glance: has everything that was ordered reached the table?
+    all_served: bool = False
     items: list[OrderItemRead]
     payments: list[PaymentRead]
 
@@ -154,6 +188,8 @@ class OrderCreate(BaseModel):
     table_id: int | None = None
     staff_id: int | None = None
     user_id: int | None = None
+    source: OrderSource = OrderSource.in_store
+    guest_count: int | None = Field(default=None, ge=1, le=40)
     items: list[OrderItemCreate] = Field(min_length=1, max_length=50)
 
 
@@ -173,6 +209,14 @@ class PayRequest(BaseModel):
     method: PaymentMethod
     discount_rate: Decimal = Field(default=Decimal(0), ge=0, le=Decimal("0.5"))
     discount_reason: str | None = Field(default=None, max_length=100)
+    tip: Decimal = Field(default=Decimal(0), ge=0, le=100000)
+
+
+class ProgressRequest(BaseModel):
+    stage: Literal["ready", "served"]
+    item_ids: list[int] | None = Field(
+        default=None, description="Order line ids. Omit for every active line of the order."
+    )
 
 
 # ---------- Inventory ----------
@@ -188,6 +232,7 @@ class IngredientRead(Schema):
     below_reorder: bool
     avg_daily_usage: Qty  # last 7 days
     days_of_cover: float | None  # stock / avg daily usage
+    supplier: str | None = None
 
 
 class StockMovementRead(Schema):
@@ -196,12 +241,32 @@ class StockMovementRead(Schema):
     reason: StockReason
     note: str
     created_at: datetime
+    unit_cost: Money = Decimal(0)
 
 
 class PurchaseCreate(BaseModel):
     ingredient_id: int
     quantity: Decimal = Field(gt=0, le=10000)
     note: str = Field(default="Manual purchase", max_length=200)
+    unit_cost: Decimal | None = Field(
+        default=None, gt=0, description="Price paid per unit. Default: the ingredient's cost."
+    )
+
+
+# ---------- Reservations ----------
+
+
+class ReservationRead(Schema):
+    id: int
+    table: str
+    guest_name: str
+    party_size: int
+    reserved_for: datetime
+    status: ReservationStatus
+    source: str
+    created_at: datetime
+    order_id: int | None
+    note: str
 
 
 # ---------- Reports ----------

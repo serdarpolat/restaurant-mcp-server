@@ -21,6 +21,7 @@ from pos_api.db.models import (
     TableStatus,
 )
 from pos_api.errors import Conflict, Invalid, NotFound
+from pos_api.pricing import commission_on, unit_cost, vat_in
 from pos_api.schemas import OrderCreate, OrderItemCreate, PayRequest
 from pos_api.services import audit
 from pos_api.stock import line_consumption, portion_multiplier
@@ -97,6 +98,10 @@ def _build_line(session: Session, data: OrderItemCreate) -> tuple[OrderItem, lis
         unit_price=unit_price,
         modifiers=", ".join(m.name for m in chosen),
         note=data.note,
+        unit_cost=unit_cost(
+            [(r.quantity, r.ingredient.unit_cost) for r in item.recipe], [m.name for m in chosen]
+        ),
+        ordered_at=now(),
     )
     return line, chosen
 
@@ -139,6 +144,7 @@ def _consume_stock(
                 reason=StockReason.sale,
                 note=f"Order #{order_id}",
                 created_at=ts,
+                unit_cost=ing.unit_cost,
             )
         )
 
@@ -153,7 +159,8 @@ def _return_stock(session: Session, order_id: int, lines: list[OrderItem]) -> No
 
     ts = now()
     for i, qty in returned.items():
-        session.get(Ingredient, i).stock_qty += qty
+        ing = session.get(Ingredient, i)
+        ing.stock_qty += qty
         session.add(
             StockMovement(
                 ingredient_id=i,
@@ -161,6 +168,7 @@ def _return_stock(session: Session, order_id: int, lines: list[OrderItem]) -> No
                 reason=StockReason.returned,
                 note=f"Refund: Order #{order_id}",
                 created_at=ts,
+                unit_cost=ing.unit_cost,
             )
         )
 
@@ -204,6 +212,8 @@ def create_order(session: Session, data: OrderCreate, actor: str) -> Order:
         table_id=table.id if table else None,
         staff_id=data.staff_id,
         user_id=data.user_id,
+        source=data.source,
+        guest_count=data.guest_count if table else None,
         status=OrderStatus.open,
         opened_at=now(),
     )
@@ -296,9 +306,50 @@ def pay_order(session: Session, order_id: int, data: PayRequest, actor: str) -> 
     order.payments.append(Payment(method=data.method, amount=order.total, paid_at=ts))
     order.status = OrderStatus.paid
     order.closed_at = ts
+    order.tip = data.tip
+    order.tax = vat_in(order.total)
+    order.commission = commission_on(order.total, order.source.value)
+    for line in order.items:  # a paid order has left the kitchen
+        if line.status == OrderItemStatus.active:
+            line.ready_at = line.ready_at or ts
+            line.served_at = line.served_at or ts
     _release_table(session, order)
 
     audit.record(session, actor, "pay_order", {"order_id": order.id, **data.model_dump()})
+    session.commit()
+    session.refresh(order)
+    return order
+
+
+def set_progress(
+    session: Session, order_id: int, stage: str, item_ids: list[int] | None, actor: str
+) -> Order:
+    """Mark lines of an open order as ready (the kitchen finished them) or served (they
+    reached the guest). Without item_ids: every active line. Never moves a line backwards."""
+    order = get_open_order(session, order_id)
+    active = [i for i in order.items if i.status == OrderItemStatus.active]
+    if item_ids is not None:
+        wanted = set(item_ids)
+        unknown = wanted - {i.id for i in active}
+        if unknown:
+            lines = ", ".join(f"{i.id}" for i in active) or "none"
+            raise NotFound(
+                f"Order #{order_id} has no active line {sorted(unknown)}. Active lines: {lines}."
+            )
+        active = [i for i in active if i.id in wanted]
+    ts = now()
+    changed = []
+    for line in active:
+        if stage == "served" and line.served_at is None:
+            line.ready_at = line.ready_at or ts
+            line.served_at = ts
+            changed.append(line.id)
+        elif stage == "ready" and line.ready_at is None:
+            line.ready_at = ts
+            changed.append(line.id)
+    audit.record(
+        session, actor, "set_progress", {"order_id": order.id, "stage": stage, "item_ids": changed}
+    )
     session.commit()
     session.refresh(order)
     return order
