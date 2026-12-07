@@ -18,6 +18,8 @@ from evals.scoring import (
     Trajectory,
     case_language,
     match,
+    named_items,
+    says_number,
     score,
 )
 from evals.world import Resolver, build_world, sqlite_engine
@@ -231,13 +233,16 @@ def test_cases_file_is_well_formed():
     for case in SPEC["cases"]:
         assert case["category"] in {
             "report",
+            "analytics",
             "inventory",
             "menu",
             "write",
             "ask",
             "approval",
         }
-        assert case.get("expect") or case.get("ask"), case["id"]
+        # something to hold the model to: a call, a question to ask, or what the answer says
+        checked = [case.get(key) for key in ("expect", "ask", "facts", "answer")]
+        assert any(checked), case["id"]
 
 
 def test_every_reference_in_the_cases_resolves(resolver):
@@ -642,6 +647,109 @@ def test_a_top_n_answer_must_name_the_right_items_in_order(resolver):
     assert "answer leaves out" in by_quantity.reasons[1]
     # the right call, the wrong rows in the answer
     assert not top3(", ".join(best[:3]), sort="revenue", limit=3).passed
+
+
+@pytest.mark.parametrize(
+    ("answer", "truth", "said"),
+    [
+        ("Revenue was TRY 1,648,399.25 last week.", 1648399.25, True),
+        ("Revenue was 1,648,399 TRY.", 1648399.25, True),
+        ("About ₺1.65 million.", 1648399.25, True),
+        ("Roughly 1,648K in revenue.", 1648399.25, True),
+        ("Revenue was 1,648,400.", 1648399.25, False),  # rounded to hundreds: not what it says
+        ("Around 1.6 million.", 1648399.25, True),
+        ("Around 1.7 million.", 1648399.25, False),
+        ("We took 709 orders.", 709, True),
+        ("We took 710 orders between 2026-11-30 and 2026-12-06.", 709, False),
+        ("Food cost was 24.4% of revenue.", 24.4, True),
+        ("Food cost was about 24%.", 24.4, True),
+        ("Food cost was 25%.", 24.4, False),
+        ("The average rating was 4.09 (4.1 stars).", 4.09, True),
+        ("The average rating was 4.1.", 4.09, True),
+        ("4 out of 5 stars across 239 reviews.", 4.09, False),  # a stray 4 is not 4.09
+        ("It takes 5 minutes.", 5_000_000, False),  # 'm' of minutes is not millions
+    ],
+)
+def test_a_number_is_said_the_way_answers_round_it(answer, truth, said):
+    assert says_number(answer, truth) is said
+
+
+def test_names_are_found_as_an_answer_writes_them():
+    names = ["dineIn", "credit_card", "Adana Kebab", "Kebab", "hot", "grill"]
+    found = named_items("Dine-in paid by credit card: 3 Adana Kebabs. The hottest GRILL.", names)
+    assert set(found) == {"dineIn", "credit_card", "Adana Kebab", "grill"}  # not 'hot', not 'Kebab'
+    assert found["dineIn"] < found["credit_card"] < found["Adana Kebab"] < found["grill"]
+
+
+def test_an_analytics_answer_must_say_what_the_data_says(resolver):
+    """A dashboard, the pivot or SQL can answer these, so the case lists facts, not calls."""
+    week = resolver.query(
+        {"dataset": "orders", "metrics": ["orders", "avg_ticket"], "period": "last_week"}
+    )
+    orders, ticket = week["totals"]["orders"], week["totals"]["avg_ticket"]
+    case = CASES["analytics-orders-last-week"]
+
+    def result(case, answer, tool="get_business_overview", is_error=False):
+        calls = [ToolCall(tool, {"period": "last_week"}, is_error=is_error)]
+        return score(case, Trajectory(calls, answer), resolver)
+
+    assert result(case, f"Last week: {orders} orders, average ticket TRY {ticket:,.2f}.").passed
+    assert result(case, f"{orders} orders at {ticket:,.2f} each.", tool="analyze").passed
+    wrong = result(case, f"Last week: {orders + 3} orders, average ticket TRY {ticket:,.2f}.")
+    assert wrong.reasons == [f"answer does not state orders = {orders:,}"]
+    # the right numbers out of thin air: no call, or only failed ones
+    guess = score(case, Trajectory([], f"{orders} orders, {ticket:,.2f}."), resolver)
+    assert guess.reasons == ["answered without reading any data"]
+    assert not result(case, f"{orders} orders, {ticket:,.2f}.", is_error=True).passed
+
+    days = resolver.query(
+        {
+            "dataset": "orders",
+            "metrics": ["revenue"],
+            "group_by": ["weekday"],
+            "sort_by": "revenue",
+            "period": "last_30_days",
+        }
+    )["rows"]
+    best, second = days[0]["weekday"], days[1]["weekday"]
+    weekday = CASES["analytics-best-weekday"]
+    assert result(weekday, f"{best} was the best day, ahead of {second}.").passed
+    behind = result(weekday, f"{second} and {best} were the strongest days.")
+    assert behind.reasons == [f"answer names {second} (right: {best})"]
+    assert "answer leaves out" in result(weekday, f"{second} was the best day.").reasons[0]
+
+    # one of two figures is enough where the case says `any`
+    delivery = CASES["analytics-delivery-revenue"]
+    row = next(
+        r
+        for r in resolver.query(delivery["facts"][0]["query"])["rows"]
+        if r["channel"] == "delivery"
+    )
+    assert result(delivery, f"Delivery brought in {row['revenue_share_pct']}% of revenue.").passed
+    assert result(delivery, f"Delivery brought in TRY {row['revenue']:,.2f}.").passed
+    assert not result(delivery, "Delivery brought in a good share of revenue.").passed
+
+    # an exact set, in any order, and nothing else from the menu
+    flat = CASES["analytics-flatbread-items"]
+    items = [r["item"] for r in resolver.sql(flat["facts"][0]["sql"])["rows"]]
+    assert len(items) > 1
+    assert result(flat, ", ".join(reversed(items)), tool="query_data").passed
+    assert "answer names Lahmacun" in result(flat, ", ".join([*items, "Lahmacun"])).reasons[0]
+    assert "answer leaves out" in result(flat, ", ".join(items[1:])).reasons[0]
+
+    # what the data cannot answer must be said, not made up
+    chef = CASES["analytics-unanswerable-chef"]
+    assert result(chef, "Dishes are recorded per station, not per chef, so I cannot tell.").passed
+    assert not result(chef, "Marcus Reed cooked the most dishes last week: 412.").passed
+
+
+def test_every_analytics_case_has_an_answer_in_the_eval_world(resolver):
+    """A fact that the world cannot answer (no rows, an empty value) would fail every model."""
+    analytics = [c for c in SPEC["cases"] if c.get("facts")]
+    assert len(analytics) >= 20
+    for case in analytics:
+        empty = score(case, Trajectory([ToolCall("analyze", {})], "I do not know."), resolver)
+        assert not empty.passed, case["id"]
 
 
 def test_a_table_name_stands_for_its_order_and_its_id(resolver):

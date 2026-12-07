@@ -303,6 +303,14 @@ def overview(
         data, "order_items", ["quantity", "revenue", "profit"], ["item"], limit=5
     )
     out["expenses_by_category"] = _rows(data, "expenses", ["amount"], ["category"])
+    # sales.discounts says how much; asked "and why", a model looked in the void report.
+    out["discounts_by_reason"] = _rows(
+        data,
+        "orders",
+        ["orders", "discounts"],
+        ["discount_reason"],
+        filters={"discount": {"min": 0.01}},
+    )
     out["notes"] = [
         "Percentages are of revenue (VAT included).",
         (
@@ -844,6 +852,27 @@ def _clock(text: str) -> datetime:
     return datetime.strptime(text, "%Y-%m-%d %H:%M")
 
 
+def _best_waiters(rows: list[Row]) -> dict[str, Row]:
+    """The waiter who leads each figure. `staff` lists 16 people by role with empty values
+    for those who take no orders; asked "who collected the most tips", a model picked the
+    last waiter in the list, with half of the leader's tips."""
+    waiters = [r for r in rows if r["role"] == "waiter"]
+    best = {}
+    for name, column in (
+        ("most_revenue", "revenue"),
+        ("most_orders", "orders"),
+        ("most_tips", "tips"),
+        ("highest_avg_ticket", "avg_ticket"),
+        ("best_rating", "avg_rating"),
+        ("most_voided_lines", "voided_lines"),
+    ):
+        ranked = [r for r in waiters if r.get(column)]
+        if ranked:
+            top = max(ranked, key=lambda r: (r[column], r["staff"]))
+            best[name] = {"staff": top["staff"], column: top[column]}
+    return best
+
+
 def labor_report(
     session: Session, period: str | None, date_from: date | None, date_to: date | None
 ) -> dict[str, Any]:
@@ -983,11 +1012,13 @@ def labor_report(
             "staff_worked": sum(1 for r in rows if r["shifts"]),
         },
         "by_role": by_role,
+        "best_waiters": _best_waiters(rows),
         "staff": rows,
         "by_weekday": by_weekday,
         "by_hour": by_hour,
         "notes": [
             "labor_cost = hours worked x the hourly wage of that shift.",
+            "Dishes are recorded per kitchen station, not per cook: nobody's cooking is counted.",
             (
                 "Waiters and cashiers show the orders they took; couriers their deliveries. "
                 "Marketplace couriers are not staff and are not listed."
@@ -1037,9 +1068,12 @@ def inventory_report(
                 s["emergency"] += 1
 
     stock = data.ingredients
+    used_in: dict[str, set[str]] = defaultdict(set)
     if ingredient:
         names = set(_pick("ingredient", ingredient, [i["ingredient"] for i in stock]))
         stock = [i for i in stock if i["ingredient"] in names]
+        for recipe in data.recipes:
+            used_in[recipe["ingredient"]].add(recipe["item"])
     rows = []
     for i in stock:
         s = moved.get(i["ingredient"]) or moved.default_factory()
@@ -1074,6 +1108,8 @@ def inventory_report(
                 "emergency_purchases": s["emergency"],
             }
         )
+        if ingredient:  # "if we run out of flatbread, what can we not sell?"
+            rows[-1]["used_in_menu_items"] = sorted(used_in[i["ingredient"]])
     rows.sort(key=lambda r: (r["days_of_stock_left"] is None, r["days_of_stock_left"] or 0))
 
     suppliers: dict[str, Row] = {}

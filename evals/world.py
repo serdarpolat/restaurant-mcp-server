@@ -20,7 +20,7 @@ from pos_api.db.models import (
 )
 from pos_api.db.seed import seed
 from pos_api.schemas import OrderCreate, OrderItemCreate
-from pos_api.services import orders, reports
+from pos_api.services import analytics, insights, orders, reports, sqlquery
 from pos_api.timeutil import today
 
 ACTOR = "eval:setup"
@@ -94,8 +94,20 @@ def build_world(path: Path, world: dict[str, Any], days: int = 30) -> None:
     engine.dispose()
 
 
+REPORTS = {
+    "overview": insights.overview,
+    "menu": insights.menu_performance,
+    "customers": insights.customer_insights,
+    "pairs": insights.item_pairs,
+    "labor": insights.labor_report,
+    "inventory": insights.inventory_report,
+    "service": insights.service_report,
+}
+
+
 class Resolver:
-    """Turns references in cases.yaml ({menu: Ayran}, {date: -1}, ...) into concrete values."""
+    """Turns references in cases.yaml ({menu: Ayran}, {date: -1}, ...) into concrete values,
+    and looks up the right answer to an analytics question in the untouched world."""
 
     REFS: ClassVar[set[str]] = {
         "menu",
@@ -139,6 +151,22 @@ class Resolver:
         when = today() + timedelta(days=day)
         rows = reports.top_items(self.session, when, when, reports.TopItemsSort(sort), limit)
         return [{"name": row.name, "value": float(getattr(row, sort))} for row in rows]
+
+    def query(self, spec: dict[str, Any]) -> dict[str, Any]:
+        """The pivot engine behind `analyze`: {dataset, metrics, group_by, filters, period,
+        sort_by, order, limit}. The dashboards are built on it, so they agree with it."""
+        spec = dict(spec)
+        start, end, _ = analytics.window(self.session, spec.pop("period", None), None, None)
+        return analytics.aggregate(analytics.Data(self.session, start, end), **spec)
+
+    def report(self, name: str, args: dict[str, Any]) -> dict[str, Any]:
+        """A dashboard as the server would return it: overview, menu, customers, pairs,
+        labor, inventory or service, with its arguments by name."""
+        args = dict(args)
+        return REPORTS[name](self.session, args.pop("period", None), None, None, **args)
+
+    def sql(self, text: str, period: str | None = None) -> dict[str, Any]:
+        return sqlquery.run(self.session, text, period, None, None, sqlquery.MAX_ROWS)
 
     def resolve(self, ref: str, value: Any) -> Any:
         s = self.session

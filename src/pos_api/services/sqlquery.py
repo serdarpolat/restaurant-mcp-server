@@ -85,7 +85,12 @@ def _authorize(action: int, arg1: str | None, arg2: str | None, *_: Any) -> int:
 
 def _load(db: sqlite3.Connection, name: str, rows: list[dict[str, Any]]) -> None:
     columns = TABLES[name][1]
-    spec = ", ".join(f'"{c.name}" {_SQL_TYPES[c.kind]}' for c in columns)
+    # Text compares without case: a model that had found the right query at last wrote
+    # ingredient = 'flatbread' for 'Flatbread', got no rows and gave up.
+    spec = ", ".join(
+        f'"{c.name}" {_SQL_TYPES[c.kind]}{" COLLATE NOCASE" if c.kind == "text" else ""}'
+        for c in columns
+    )
     db.execute(f'CREATE TABLE "{name}" ({spec})')
     marks = ", ".join("?" for _ in columns)
     names = [c.name for c in columns]

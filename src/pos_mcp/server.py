@@ -53,7 +53,9 @@ write in any language.
 - Write tools take user_message: the user's latest message, copied word for word.
   Reports and get_order take it too (optional). Keep menu and table names as they are.
 - Dates: "yesterday" -> date_from='yesterday' (one date = that day only); "today" ->
-  'today'; "last 7 days" -> date_from='-7', date_to='today'. Never compute a year yourself.
+  'today'; "last 7 days" -> date_from='-6', date_to='today'. Never compute a year yourself.
+  A calendar week or month is not a number of days: "last week" -> period='last_week',
+  "this month" -> period='this_month' (every report tool takes period).
   Money is TRY, times are local.
 - Never guess or reuse ids: look them up in this turn. Tables are passed by name
   (table_name, e.g. 'Garden 2'), order lines by item name with options by name
@@ -71,7 +73,9 @@ write in any language.
 - Removing a line = void_order_item; a whole order = cancel_order. add_items only adds.
 - Errors and "NOT SAVED" mean nothing changed: fix the call from the error's hint and the
   user's own words, and retry (after ASK_USER: wait for the user). If you still cannot,
-  say so; never make up numbers or results.
+  say so; never make up numbers or results. The same when the data does not record what
+  was asked (which cook made a dish, a guest's age): say so, do not answer with another
+  figure in its place.
   Report an order, payment or cancellation only with the id a tool result returned.
 - Cancel, void, pay and stock purchases need approval: call the tool directly, it asks the
   user. If it returns a preview, show it and wait. Call again with the token and user_reply
@@ -100,6 +104,14 @@ Date = Annotated[
     Field(
         description="'today', 'yesterday', '-N' (N days ago: '-1' is yesterday) or YYYY-MM-DD. "
         "Omit both dates = today only; one date = that day only."
+    ),
+]
+CalendarPeriod = Annotated[
+    str | None,
+    Field(
+        description="For a week, a month or the last N days, instead of dates: this_week, "
+        "last_week (Monday to Sunday), this_month, last_month, last_7_days, last_30_days, "
+        "last_N_days. A single day ('yesterday', 'today') goes in date_from."
     ),
 ]
 OrderOfTable = Annotated[
@@ -397,6 +409,47 @@ def _dates(*values: str | int | None) -> list[str | None]:
     return resolved
 
 
+def _range(date_from: str | int | None, date_to: str | int | None) -> list[str | None]:
+    """_dates for a report's date_from/date_to, where one date alone means that one day.
+
+    That rule is right for 'yesterday' and wrong for what models send for "the last 30
+    days": date_from='-29' and nothing else. The report then covered 8 November alone and
+    the answer said "56 Kunefe in the last 30 days" (1,181). Refused with both readings.
+    """
+    key = str(date_from).strip() if date_from is not None else ""
+    if date_to is None and key.startswith("-") and key[1:].isdigit() and int(key[1:]) > 1:
+        day = resolve_day(key, _today())
+        raise ToolError(
+            f"date_from='{key}' alone is one day only ({day}). For the days from then until "
+            f"today pass date_to='today' as well; for that single day pass date_to='{key}'."
+        )
+    return _dates(date_from, date_to)
+
+
+async def _days(
+    period: str | None, date_from: str | int | None, date_to: str | int | None
+) -> list[str | None]:
+    """A classic report's days: date_from/date_to, or a period name. The API says which
+    days a name covers, so "last week" is the same week in every tool. Asked about last
+    week, a model sent date_from='-6', date_to='today' to the sales report: Tuesday to
+    Monday, not the week."""
+    _one_way(period, date_from, date_to)
+    if period:
+        info = await api.get("/analytics/period", period=period)
+        return [info["date_from"], info["date_to"]]
+    return _range(date_from, date_to)
+
+
+def _one_way(period: str | None, date_from: str | int | None, date_to: str | int | None) -> None:
+    """A period name or dates, not both. Sent period='last_week' together with
+    date_from='-6', date_to='today', the dates won and the answer was about another week."""
+    if period and (date_from is not None or date_to is not None):
+        raise ToolError(
+            f"period='{period}' and date_from/date_to were both sent, and they can disagree. "
+            f"Send one: period='{period}' alone, or the dates alone."
+        )
+
+
 def _check_dates(*values: str | None) -> None:
     """Refuse impossible dates with a hint, instead of silently reporting an empty period.
 
@@ -497,10 +550,28 @@ def _language_hint(data: dict[str, Any], user_message: str | None) -> dict[str, 
     copy, so unlike write tools the hint is opt-in: pass user_message to get it. Silent when
     the message is missing or too short/mixed to tell (never a wrong "answer in English").
     """
+    data = _readable(data)
     if not user_message or detect_message(user_message) is None:
         return data
     i18n.use(user_message)
     return {**data, **i18n.reply_note()}
+
+
+def _readable(value: Any) -> Any:
+    """Amounts as the text to copy: 37600.0 -> '37,600.00'.
+
+    magistral-small regrouped the digits of raw floats when it wrote them out: 37600.0
+    became "376 TRY", 116969.25 "1,169.69 TRY", 209832.0 "2,098,320"; and it called Saturday
+    (1184580.5) the best day ahead of Sunday (1492510.0). Small models copy text better
+    than they read numbers. Counts and ids are integers and stay numbers.
+    """
+    if isinstance(value, float) and abs(value) >= 1000:
+        return f"{value:,.2f}"
+    if isinstance(value, dict):
+        return {key: _readable(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_readable(item) for item in value]
+    return value
 
 
 # --------------------------------------------------------------------------- #
@@ -637,13 +708,14 @@ async def get_sales_report(
     date_from: Date = None,
     date_to: Date = None,
     group_by: Literal["day", "hour", "weekday", "channel"] = "day",
+    period: CalendarPeriod = None,
     user_message: UserMessageOptional = None,
 ) -> dict[str, Any]:
     """Paid sales for a date range, grouped by day, hour of day, weekday or channel.
 
     Use it for trends and comparisons (e.g. this week vs last week = two calls).
     """
-    date_from, date_to = _dates(date_from, date_to)
+    date_from, date_to = await _days(period, date_from, date_to)
     data = await api.get("/reports/sales", date_from=date_from, date_to=date_to, group_by=group_by)
     return _language_hint(data, user_message)
 
@@ -668,11 +740,12 @@ async def get_top_items(
         Literal["desc", "asc"],
         Field(description="desc = best sellers; asc = worst (items that sold nothing first)."),
     ] = "desc",
+    period: CalendarPeriod = None,
     user_message: UserMessageOptional = None,
 ) -> dict[str, Any]:
     """Menu items ranked by units sold (sort='quantity') or by revenue (sort='revenue') in a
     date range, best first (worst first with order='asc'). The rows are already ranked."""
-    date_from, date_to = _dates(date_from, date_to)
+    date_from, date_to = await _days(period, date_from, date_to)
     items = await api.get(
         "/reports/top-items",
         date_from=date_from,
@@ -697,20 +770,26 @@ async def get_top_items(
 
 @mcp.tool(annotations=READ)
 async def get_staff_performance(
-    date_from: Date = None, date_to: Date = None, user_message: UserMessageOptional = None
+    date_from: Date = None,
+    date_to: Date = None,
+    period: CalendarPeriod = None,
+    user_message: UserMessageOptional = None,
 ) -> dict[str, Any]:
     """Orders, revenue and average ticket per staff member, highest revenue first."""
-    date_from, date_to = _dates(date_from, date_to)
+    date_from, date_to = await _days(period, date_from, date_to)
     staff = await api.get("/reports/staff", date_from=date_from, date_to=date_to)
     return _language_hint({"period": _period(date_from, date_to), "staff": staff}, user_message)
 
 
 @mcp.tool(annotations=READ)
 async def get_void_report(
-    date_from: Date = None, date_to: Date = None, user_message: UserMessageOptional = None
+    date_from: Date = None,
+    date_to: Date = None,
+    period: CalendarPeriod = None,
+    user_message: UserMessageOptional = None,
 ) -> dict[str, Any]:
     """Voided/cancelled items by item and reason, with lost value. Useful for loss analysis."""
-    date_from, date_to = _dates(date_from, date_to)
+    date_from, date_to = await _days(period, date_from, date_to)
     voids = await api.get("/reports/voids", date_from=date_from, date_to=date_to)
     return _language_hint({"period": _period(date_from, date_to), "voids": voids}, user_message)
 
@@ -721,7 +800,7 @@ async def get_inventory(
     search: Annotated[str | None, Field(description="Ingredient name filter.")] = None,
 ) -> list[dict[str, Any]]:
     """Ingredient stock (ingredient_id, name, quantity, reorder level, 7-day average usage,
-    days of cover)."""
+    days of cover). For what the whole stock is worth use get_inventory_report."""
     rows = await api.get("/inventory/ingredients", below_reorder=low_stock_only, search=search)
     return _rename_id(rows, "ingredient_id")
 
@@ -759,7 +838,8 @@ RowLimit = Annotated[int, Field(ge=1, le=200, description="Rows to return.")]
 def _span(
     period: str | None, date_from: str | int | None, date_to: str | int | None
 ) -> dict[str, Any]:
-    date_from, date_to = _dates(date_from, date_to)
+    _one_way(period, date_from, date_to)
+    date_from, date_to = _range(date_from, date_to)
     return {"period": period, "date_from": date_from, "date_to": date_to}
 
 
@@ -773,7 +853,7 @@ async def get_business_overview(
     """The owner's dashboard for a period: sales, profit and loss (food cost, labor, expenses,
     commission, operating profit), operations (table turns, kitchen and delivery times,
     ratings, voids), customers, and the change against the period before. Also revenue by
-    channel, source, payment method, daypart, weekday and day.
+    channel, source, payment method, daypart, weekday and day, and discounts by reason.
 
     Start here for "how are we doing", revenue, profit, cost and comparison questions.
     """
@@ -847,7 +927,8 @@ async def get_customer_insights(
     time of day, weekday, payment method, spend, recent orders.
 
     Use it for "who are our best customers", "what does X usually order", "who stopped
-    coming" (segment='at_risk' or 'lapsed').
+    coming" (segment='at_risk' or 'lapsed'). The list is the top spenders: for "who orders
+    the most of an item" use analyze (group_by customer, filter item).
     """
     data = await api.get(
         "/analytics/customers",
@@ -903,8 +984,8 @@ async def get_labor_report(
 ) -> dict[str, Any]:
     """Staff and labor cost: hours, wages and labor cost per person and role, labor cost as
     a share of revenue, revenue per labor hour; per waiter the orders, revenue, tips, voids
-    and rating; per courier the deliveries, minutes, late share and rating; staffing against
-    orders by weekday and by hour."""
+    and rating (best_waiters names the leader of each); per courier the deliveries, minutes,
+    late share and rating; staffing against orders by weekday and by hour."""
     data = await api.get("/analytics/labor", **_span(period, date_from, date_to))
     return _language_hint(data, user_message)
 
@@ -917,9 +998,11 @@ async def get_inventory_report(
     ingredient: Annotated[str | None, Field(description="Ingredient name filter.")] = None,
     user_message: UserMessageOptional = None,
 ) -> dict[str, Any]:
-    """Stock over a period: per ingredient the usage, days of stock left, what to order now
-    (against the supplier's lead time), waste, purchases and their prices, emergency
-    purchases; and spend per supplier. For the stock level alone use get_inventory."""
+    """Stock over a period: what the stock is worth now (summary.stock_value), per
+    ingredient the usage, days of stock left, what to order now (against the supplier's
+    lead time), waste, purchases and their prices, emergency purchases; and spend per
+    supplier. With `ingredient`: also the menu items that use it (used_in_menu_items).
+    For the stock level alone use get_inventory."""
     data = await api.get(
         "/analytics/inventory", **_span(period, date_from, date_to), ingredient=ingredient
     )

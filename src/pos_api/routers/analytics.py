@@ -57,6 +57,14 @@ def schema(table: str | None = None) -> dict[str, Any]:
     }
 
 
+@router.get("/period")
+def period_days(
+    session: SessionDep, period: Period = None, date_from: DateFrom = None, date_to: DateTo = None
+) -> dict[str, Any]:
+    """The days a period name covers: the one place where weeks and months are defined."""
+    return window(session, period, date_from, date_to)[2]
+
+
 @router.post("/query")
 def query(session: SessionDep, body: QueryRequest) -> dict[str, Any]:
     """Metrics of one dataset, grouped and filtered."""

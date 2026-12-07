@@ -1,6 +1,6 @@
 """The analytics layer: analytic tables, the aggregation engine, read-only SQL, dashboards."""
 
-from datetime import timedelta
+from datetime import date, timedelta
 
 import pytest
 from sqlmodel import func, select
@@ -474,6 +474,25 @@ def test_customers_the_base_and_one_profile(client):
     assert counts == sorted(counts, reverse=True)
 
 
+def test_two_customers_with_one_name_are_two_rows(client):
+    """Of 400 demo customers 57 share a name with another one. Grouped by name, 'Jennifer
+    Lee' led the best customers as the sum of two people; the dashboard counted them apart."""
+    args = {"dataset": "orders", "metrics": ["revenue"], "period": "all_time", "limit": 1000}
+    by_name = query(client, **args, group_by=["customer"], filters={"customer_type": "registered"})
+    rows = by_name.json()["rows"]
+    assert all("customer_id" in row for row in rows)
+    ids = [row["customer_id"] for row in rows]
+    names = [row["customer"] for row in rows]
+    assert len(ids) == len(set(ids)) and len(set(names)) < len(names)
+    board = client.get("/analytics/customers", params={"period": "all_time", "limit": 5}).json()
+    assert [r["customer_id"] for r in rows[:5]] == [c["customer_id"] for c in board["customers"]]
+    # asked for explicitly, the id is not added a second time
+    both = query(client, **args, group_by=["customer_id", "customer"]).json()
+    assert list(both["rows"][0]) == ["customer_id", "customer", "revenue"]
+    note = client.get("/analytics/schema", params={"table": "orders"}).json()
+    assert "share a name" in note["tables"]["orders"]["columns"]["customer"]
+
+
 def test_an_ambiguous_customer_name_asks_which_one(client):
     r = client.get("/analytics/customers", params={"customer": "john"})
     assert r.status_code == 422
@@ -696,3 +715,46 @@ def test_a_database_from_an_older_version_is_rebuilt(tmp_path, monkeypatch):
     assert schema_outdated(eng) is False
     assert ensure_demo_data(eng, days=2) == "fresh"
     eng.dispose()
+
+
+def test_the_labor_report_names_the_best_waiter_of_each_figure(client):
+    """`staff` lists everybody by role, most of them without tips: asked who collected the
+    most, a model named the last waiter in the list."""
+    labor = client.get("/analytics/labor", params={"period": "last_7_days"}).json()
+    waiters = [p for p in labor["staff"] if p["role"] == "waiter"]
+    best = labor["best_waiters"]
+    assert best["most_tips"]["tips"] == max(w["tips"] for w in waiters)
+    assert best["most_revenue"]["revenue"] == max(w["revenue"] for w in waiters)
+    assert best["most_tips"]["staff"] in {w["staff"] for w in waiters}
+    assert any("not per cook" in note for note in labor["notes"])
+
+
+def test_a_period_name_is_resolved_in_one_place(client):
+    week = client.get("/analytics/period", params={"period": "last_week"}).json()
+    start, end = date.fromisoformat(week["date_from"]), date.fromisoformat(week["date_to"])
+    assert start.weekday() == 0 and (end - start).days == 6 and week["days"] == 7
+    assert client.get("/analytics/period", params={"period": "next_week"}).status_code == 422
+
+
+def test_sql_text_compares_without_case(client):
+    """The model had found the right query at last, wrote 'flatbread' for 'Flatbread', got no
+    rows and told the user it could not tell."""
+    lower = sql(client, "SELECT item FROM recipes WHERE ingredient = 'flatbread'").json()
+    exact = sql(client, "SELECT item FROM recipes WHERE ingredient = 'Flatbread'").json()
+    assert lower["rows"] == exact["rows"] and len(exact["rows"]) > 1
+
+
+def test_an_ingredient_says_which_menu_items_use_it(client):
+    report = client.get("/analytics/inventory", params={"ingredient": "flatbread"}).json()
+    [row] = report["ingredients"]
+    used = sql(client, "SELECT DISTINCT item FROM recipes WHERE ingredient = 'Flatbread'").json()
+    assert row["used_in_menu_items"] == sorted(r["item"] for r in used["rows"])
+    everything = client.get("/analytics/inventory").json()
+    assert "used_in_menu_items" not in everything["ingredients"][0]  # only when asked for one
+
+
+def test_the_overview_says_why_discounts_were_given(client):
+    overview = client.get("/analytics/overview", params={"period": "all_time"}).json()
+    reasons = overview["discounts_by_reason"]
+    assert reasons and {"discount_reason", "orders", "discounts"} <= set(reasons[0])
+    assert round(sum(r["discounts"] for r in reasons), 2) == overview["sales"]["discounts"]

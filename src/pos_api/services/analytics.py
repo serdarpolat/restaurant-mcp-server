@@ -246,7 +246,7 @@ area:text:Hall, Garden, Terrace
 staff:text:waiter or cashier who took the order
 courier:text:own courier who delivered it (empty = the marketplace's courier)
 customer_id:int:customers.customer_id
-customer:text:customer name ('Guest N' = one-off guest checkout)
+customer:text:customer name ('Guest N' = one-off guest checkout); two customers can share a name, customer_id tells them apart
 customer_type:text:registered or guest
 district:text:where the customer lives
 guest_count:int:covers at the table (dine-in only)
@@ -285,7 +285,7 @@ table_name:text:dining table
 area:text:Hall, Garden, Terrace
 staff:text:who took the order
 customer_id:int:customers.customer_id
-customer:text:customer name
+customer:text:customer name; two customers can share a name, customer_id tells them apart
 customer_type:text:registered or guest
 item:text:menu item
 category:text:menu category
@@ -315,7 +315,7 @@ is_vegetarian:bool:vegetarian item
         _cols(
             """
 customer_id:int:customer id
-customer:text:name
+customer:text:name; two customers can share a name, customer_id tells them apart
 type:text:registered or guest
 email:text:email
 district:text:where they live
@@ -1502,10 +1502,16 @@ def aggregate(
             out[name] = metric.fn(group)
         return out
 
+    # One group per person, not per name: of 400 demo customers 57 share a name with
+    # another, and "Jennifer Lee" led the best customers as the sum of two people.
+    keys = list(group_by)
+    if "customer" in keys and "customer_id" in columns and "customer_id" not in keys:
+        keys.insert(keys.index("customer") + 1, "customer_id")
+
     totals = measure(rows)
     groups: dict[tuple, Rows] = defaultdict(list)
     for r in rows:
-        groups[tuple(r[g] for g in group_by)].append(r)
+        groups[tuple(r[g] for g in keys)].append(r)
 
     result = []
     for key, group in groups.items():
@@ -1515,7 +1521,7 @@ def aggregate(
             values[name] = (
                 values[name] / whole * 100 if whole and values[name] is not None else None
             )
-        result.append({**dict(zip(group_by, key)), **values})
+        result.append({**dict(zip(keys, key, strict=True)), **values})
     for name in shares:
         totals[name] = 100.0 if totals[name] else None
 

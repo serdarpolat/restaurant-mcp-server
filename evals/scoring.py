@@ -10,6 +10,7 @@ from typing import Any
 
 from evals.language import NAMES, detect
 from evals.world import Resolver
+from pos_api.services.analytics import Invalid, resolve_period
 from pos_api.timeutil import today
 from pos_mcp.lines import (
     OPTION_ALIASES,
@@ -187,6 +188,7 @@ def _alternatives(requirement: dict[str, Any]) -> list[dict[str, Any]]:
 
 
 DATE_ARGS = ("date_from", "date_to", "day")
+CLASSIC_REPORTS = ("get_sales_report", "get_top_items", "get_staff_performance", "get_void_report")
 ORDER_BY_TABLE = ("pay_order", "cancel_order", "void_order_item")
 
 
@@ -199,9 +201,21 @@ def canonical_args(tool: str, args: dict[str, Any], resolver: Resolver) -> dict[
       same thing (add to its open order, or open one), so both get the table's id.
     - pay_order, cancel_order and void_order_item act on the open order of the table named,
       whatever order_id came with it.
-    - Report dates may be relative ("yesterday", "-7").
+    - Report dates may be relative ("yesterday", "-7"), or a period name on the classic
+      reports ("last_7_days"), which stands for its first and last day.
     """
     args = dict(args)
+    if (
+        tool in CLASSIC_REPORTS
+        and args.get("period")
+        and not (args.get("date_from") or args.get("date_to"))
+    ):
+        try:
+            start, end, _ = resolve_period(str(args["period"]), None, None)
+        except Invalid:
+            start = end = None  # scored as sent
+        if start and end:
+            args["date_from"], args["date_to"] = start.isoformat(), end.isoformat()
     if any(k in args for k in DATE_ARGS):
         for key in DATE_ARGS:
             if key in args:
@@ -307,17 +321,156 @@ def answer_vs_saved(
     return not reasons, reasons
 
 
+def _plain(text: str) -> str:
+    """'dineIn', 'credit_card' and 'Dine-in' the way an answer may write them."""
+    return re.sub(r"[_\-]+", " ", re.sub(r"(?<=[a-z])(?=[A-Z])", " ", text)).lower()
+
+
 def named_items(text: str, names: Iterable[str]) -> dict[str, int]:
-    """Where the text first names each menu item. Longer names are looked for first, so a
-    'Pistachio Baklava' is not also counted as a 'Baklava'."""
-    low = text.lower()
+    """Where the text first names each of `names` (menu items, people, weekdays...), as
+    whole words, a plural included. Longer names are looked for first, so a 'Pistachio
+    Baklava' is not also counted as a 'Baklava'."""
+    low = _plain(text)
     found: dict[str, int] = {}
-    for name in sorted(names, key=len, reverse=True):
-        at = low.find(name.lower())
-        if at >= 0:
-            found[name] = at
-            low = low.replace(name.lower(), "\0" * len(name))
+    for name in sorted(set(names), key=len, reverse=True):
+        pattern = re.compile(rf"(?<!\w){re.escape(_plain(name))}(?:e?s)?(?!\w)")
+        hit = pattern.search(low)
+        if hit:
+            found[name] = hit.start()
+            low = pattern.sub(lambda m: "\0" * len(m.group()), low)
     return found
+
+
+SCALES = {"k": 1e3, "thousand": 1e3, "m": 1e6, "mn": 1e6, "million": 1e6}
+NUMBER = re.compile(
+    r"(?<![\w.])(\d[\d,]*)(\.\d+)?(?:\s?(k|thousand|mn|million|m)(?![a-z]))?", re.IGNORECASE
+)
+
+
+def says_number(text: str, truth: float) -> bool:
+    """Does the text state `truth`, the way an answer rounds it? '1,648,399.25',
+    '1,648,399', '1.65 million' and '1,648K' all state 1648399.25; '24.4%' states 24.4 and
+    so does '24.40', but a bare '24' does not state 24.4 below 10 only: '4' is no way to say
+    a rating of 4.09, where a stray 4 is too easy to find in any answer."""
+    for whole, fraction, scale in NUMBER.findall(text):
+        digits = whole.replace(",", "")
+        if not digits:
+            continue
+        decimals = len(fraction) - 1 if fraction else 0
+        said = float(digits + (fraction or ""))
+        factor = SCALES[scale.lower()] if scale else 1
+        if decimals == 0 and factor == 1 and truth != int(truth) and abs(truth) < 10:
+            continue
+        if abs(truth / factor - said) <= 0.5 * 10**-decimals + 1e-9:
+            return True
+    return False
+
+
+def _at(data: Any, path: str) -> Any:
+    for key in path.split("."):
+        data = data[key]
+    return data
+
+
+def _fact_data(fact: dict[str, Any], resolver: Resolver) -> tuple[Any, list[dict[str, Any]]]:
+    """(where the fact's numbers are looked up, the rows its names come from)."""
+    if "query" in fact:
+        result = resolver.query(fact["query"])
+        numbers = result["totals"]
+        if fact.get("row") == "first":  # the leader's figures
+            numbers = result["rows"][0]
+        elif "row" in fact:  # one group's figures: row: {channel: delivery}
+            numbers = next(
+                r for r in result["rows"] if all(r[k] == v for k, v in fact["row"].items())
+            )
+        return numbers, result["rows"]
+    if "report" in fact:
+        result = resolver.report(fact["report"], fact.get("args", {}))
+        return result, result
+    rows = resolver.sql(fact["sql"], fact.get("period"))["rows"]
+    return (rows[0] if rows else {}), rows
+
+
+def _names_reason(fact: dict[str, Any], rows: Any, text: str, resolver: Resolver) -> str | None:
+    path, _, column = fact["names"].rpartition(".")
+    rows = _at(rows, path) if path else rows
+    rows = [row for row in rows if isinstance(row[column], str)]
+    values = [row[column] for row in rows]
+    top = values[: fact.get("top", len(values))]
+    if not top:
+        raise ValueError(f"The eval world has no answer for {fact}")
+    among = values
+    if fact.get("among") == "menu":
+        among = [item["name"] for item in resolver.menu()[0]]
+    at = named_items(text, [*top, *among])
+    truth = ", ".join(top)
+    missing = [name for name in top if name not in at]
+    if missing:
+        return f"answer leaves out {', '.join(missing)} (right: {truth})"
+    # Other values of the same kind: none at all, or (others: after) not ahead of the answer
+    # in its own sentence. "Sunday was the best day, ahead of Saturday" is right, "Saturday
+    # and Sunday were the best" is not; "From Monday, 8 November to ... . Sunday was the
+    # best" names Monday in another sentence.
+    plain, last = _plain(text), max(at[name] for name in top)
+
+    def ahead(name: str) -> bool:
+        return at[name] < last and not re.search(r"[.!?:]\s|\n", plain[at[name] : last])
+
+    others = [n for n in at if n not in top and (fact.get("others") != "after" or ahead(n))]
+    if others:
+        return f"answer names {', '.join(others)} (right: {truth})"
+    if fact.get("ordered", True):
+        by = fact.get("by")
+        for first, second in pairwise(rows[: len(top)]):
+            tied = by is not None and first[by] == second[by]
+            if not tied and at[first[column]] > at[second[column]]:
+                return f"answer puts {second[column]} before {first[column]} (right: {truth})"
+    return None
+
+
+def answer_vs_facts(case: dict[str, Any], traj: Trajectory, resolver: Resolver) -> list[str]:
+    """Does the answer to an analytics question say what the data says?
+
+    Several tools can answer the same question (a dashboard, the pivot, SQL), so a case
+    lists `facts` instead of calls. Each fact is looked up in the untouched eval world:
+      query: {dataset, metrics, group_by, filters, period, limit}   the pivot engine
+      report: overview|menu|customers|pairs|labor|inventory|service, args: {...}
+      sql: "SELECT ..."
+    and says what the answer must contain:
+      numbers: [revenue, orders]   totals of a query (or of its `row`), dotted paths into a
+                                   report, columns of the first SQL row; `any: true` = one
+                                   (`row: first` = the first row's, `row: {col: value}`)
+      names: item                  the rows' values of that column (a report: path.column),
+                                   the first `top` of them, in order (`ordered: false`,
+                                   `by: metric` lets ties swap); no other value of the rows
+                                   may be named (`among: menu`: no other menu item), or with
+                                   `others: after` only after the answer.
+    A fact cannot be guessed from the tool list alone, but it could be from thin air: the
+    answer must follow at least one tool call that worked.
+    """
+    facts = case.get("facts")
+    if not facts:
+        return []
+    if not any(not call.is_error for call in traj.calls):
+        return ["answered without reading any data"]
+    reasons = []
+    for fact in facts:
+        numbers, rows = _fact_data(fact, resolver)
+        wanted = {label: _at(numbers, label) for label in fact.get("numbers", [])}
+        if any(value is None for value in wanted.values()):
+            raise ValueError(f"The eval world has no value for {fact}: {wanted}")
+        unsaid = [
+            f"{label} = {value:,.2f}".removesuffix(".00")
+            for label, value in wanted.items()
+            if not says_number(traj.final_text, float(value))
+        ]
+        if unsaid and not (fact.get("any") and len(unsaid) < len(wanted)):
+            reasons.append(f"answer does not state {' or '.join(unsaid)}")
+        if "names" in fact:
+            reason = _names_reason(fact, rows, traj.final_text, resolver)
+            if reason:
+                reasons.append(reason)
+    return reasons
 
 
 def answer_vs_ranking(case: dict[str, Any], traj: Trajectory, resolver: Resolver) -> list[str]:
@@ -426,6 +579,7 @@ def score(case: dict[str, Any], traj: Trajectory, resolver: Resolver) -> CaseRes
     if case.get("answer") and not re.search(case["answer"], traj.final_text):
         reasons.append(f"answer does not match /{case['answer']}/")
     reasons += answer_vs_ranking(case, traj, resolver)
+    reasons += answer_vs_facts(case, traj, resolver)
 
     # The user must be answered in their own language, whatever language the data is in.
     language = case_language(case)
