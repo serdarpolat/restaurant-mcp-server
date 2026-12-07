@@ -241,7 +241,7 @@ async def test_top_items_say_what_ranks_them(pos_api):
     assert [row["rank"] for row in sold["items"]] == [1, 2, 3, 4, 5]
     assert list(sold) == ["period", "ranked_by", "items"]  # read before the rows
     quantities = [row["quantity"] for row in sold["items"]]
-    revenues = [row["revenue"] for row in earned["items"]]
+    revenues = [float(str(row["revenue"]).replace(",", "")) for row in earned["items"]]
     assert quantities == sorted(quantities, reverse=True)
     assert revenues == sorted(revenues, reverse=True)
 
@@ -1335,3 +1335,71 @@ async def test_a_new_pickup_order_is_pointed_to_create_order(pos_api):
             client, "add_items_to_order", {"table_name": "takeaway", "items": [{"name": "Tea"}]}
         )
     assert result.is_error and "create_order(channel='pickup'" in text
+
+
+async def test_one_relative_date_alone_is_refused_with_both_readings(pos_api):
+    """magistral-small, "which dessert sold the most in the last 30 days": date_from='-29' and
+    no date_to. One date alone is that one day, so the report covered a single day and the
+    answer said 56 units "in the last 30 days" (1,181)."""
+    async with Client(mcp) as client:
+        result, text = await call(client, "get_top_items", {"date_from": "-29"})
+        assert result.is_error and "one day only" in text
+        assert "date_to='today'" in text and "date_to='-29'" in text
+        for tool in (
+            "get_sales_report",
+            "get_staff_performance",
+            "get_void_report",
+            "get_business_overview",
+            "get_menu_performance",
+        ):
+            result, _ = await call(client, tool, {"date_from": "-6"})
+            assert result.is_error, tool
+        days = data(
+            await client.call_tool("get_top_items", {"date_from": "-6", "date_to": "today"})
+        )
+        assert days["period"]["date_from"] < days["period"]["date_to"]
+        # yesterday, by word or as -1, stays one day
+        for day in ("yesterday", "-1"):
+            one = data(await client.call_tool("get_top_items", {"date_from": day}))
+            assert one["period"]["date_from"] == one["period"]["date_to"]
+    assert "date_from='-6', date_to='today'" in mcp.instructions
+    assert "period='last_week'" in mcp.instructions
+
+
+async def test_classic_reports_take_a_calendar_period(pos_api):
+    """Asked about "last week", magistral-small sent date_from='-6', date_to='today' to the
+    sales report: Tuesday to Monday. The classic reports now take the same period names as
+    the analytics tools, and the API says which days a name covers."""
+    async with Client(mcp) as client:
+        week = data(await client.call_tool("get_business_overview", {"period": "last_week"}))
+        days = (week["date_from"], week["date_to"])
+        assert date.fromisoformat(days[0]).weekday() == 0  # Monday
+        assert date.fromisoformat(days[1]) - date.fromisoformat(days[0]) == timedelta(days=6)
+        for tool in ("get_top_items", "get_staff_performance", "get_void_report"):
+            report = data(await client.call_tool(tool, {"period": "last_week"}))
+            assert (report["period"]["date_from"], report["period"]["date_to"]) == days, tool
+        sales = data(await client.call_tool("get_sales_report", {"period": "last_week"}))
+        assert sales["total_orders"] == week["sales"]["orders"]
+        # a period and dates together can disagree (the model sent last_week with the
+        # last seven days): refused, on the classic and the analytics tools alike
+        both = {"period": "last_week", "date_from": "-6", "date_to": "today"}
+        for tool in ("get_sales_report", "get_business_overview"):
+            result, text = await call(client, tool, both)
+            assert result.is_error and "Send one" in text, tool
+        day = data(await client.call_tool("get_top_items", {"period": "yesterday"}))
+        assert day["period"]["date_from"] == day["period"]["date_to"]
+        result, text = await call(client, "get_top_items", {"period": "last_fortnight"})
+        assert result.is_error and "last_week" in text
+
+
+async def test_amounts_come_as_the_text_to_copy(pos_api):
+    """magistral-small regrouped the digits of raw floats: 37600.0 became "376 TRY",
+    116969.25 "1,169.69 TRY". Amounts of 1,000 and more are text with separators; counts,
+    ids and small figures stay numbers."""
+    async with Client(mcp) as client:
+        week = data(await client.call_tool("get_business_overview", {"period": "last_7_days"}))
+    sales = week["sales"]
+    assert isinstance(sales["revenue"], str) and "," in sales["revenue"]
+    assert float(sales["revenue"].replace(",", "")) > 1000 and sales["revenue"][-3] == "."
+    assert isinstance(sales["orders"], int)
+    assert isinstance(week["profit_and_loss"]["food_cost_pct"], float)

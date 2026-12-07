@@ -24,6 +24,8 @@
 # `ask: true` cases pass when the final answer asks the user (a "?" or request phrasing such
 # as "please choose ..."); `ask_about` is a regex the question must match.
 # `answer` is a regex the final answer must match.
+# `facts`: what the final answer must state, looked up in the eval world (numbers and
+# names; the keys are explained in evals/scoring.py answer_vs_facts).
 # `answer_top: {day: -1, sort: revenue, limit: 3}`: the final answer must name that day's
 # top items by that sort, all of them, no other menu item, in order (ties in either order).
 # Default `forbid` for read-only categories (report, inventory, menu): every write tool.
@@ -105,13 +107,17 @@ cases:
         args:
           group_by: channel
           date_from: {one_of: [{date: -6}, {date: -7}]}
+          date_to: {date: 0}  # one date alone is that one day, not seven
 
   - id: report-best-waiter-7d
     category: report
     prompt: Which waiter brought in the most revenue in the last 7 days?
     expect:
-      - tool: get_staff_performance
-        args: {date_from: {one_of: [{date: -6}, {date: -7}]}}
+      - any_of:
+          - tool: get_staff_performance
+            args: {date_from: {one_of: [{date: -6}, {date: -7}]}, date_to: {date: 0}}
+          - tool: get_labor_report  # names the best waiter of each figure
+            args: {period: last_7_days}
 
   - id: report-voids-yesterday
     category: report
@@ -119,6 +125,247 @@ cases:
     expect:
       - tool: get_void_report
         args: {date_from: {date: -1}, date_to: {absent_or: {date: -1}}}
+
+  # -------------------------------------------------------------- analytics
+  # Free-form questions about the restaurant's own data. A dashboard, the pivot (analyze)
+  # or SQL can each answer most of them, so these cases check the answer (`facts`), not
+  # the call. "Last week" is Monday to Sunday; "the last 30 days" include today.
+  - id: analytics-orders-last-week
+    category: analytics
+    prompt: How many orders did we take last week, and what was the average ticket?
+    facts:
+      - query: {dataset: orders, metrics: [orders, avg_ticket], period: last_week}
+        numbers: [orders, avg_ticket]
+
+  - id: analytics-revenue-vs-week-before
+    category: analytics
+    prompt: What was last week's revenue, and what was it the week before?
+    facts:
+      - report: overview
+        args: {period: last_week}
+        numbers: [sales.revenue, vs_previous_period.revenue.previous]
+
+  - id: analytics-delivery-revenue
+    category: analytics
+    prompt: How much of last week's revenue came from delivery?
+    facts:
+      - query:
+          dataset: orders
+          metrics: [revenue, revenue_share_pct]
+          group_by: [channel]
+          period: last_week
+        row: {channel: delivery}
+        numbers: [revenue, revenue_share_pct]
+        any: true  # the amount or the share
+
+  - id: analytics-operating-profit
+    category: analytics
+    prompt: What was our operating profit last week?
+    facts:
+      - report: overview
+        args: {period: last_week}
+        numbers: [profit_and_loss.operating_profit]
+
+  - id: analytics-food-cost-pct
+    category: analytics
+    prompt: What was our food cost percentage last week?
+    facts:
+      - report: overview
+        args: {period: last_week}
+        numbers: [profit_and_loss.food_cost_pct]
+
+  - id: analytics-most-profitable-items
+    category: analytics
+    prompt: Which 3 menu items made the most profit last week?
+    facts:
+      - query:
+          dataset: order_items
+          metrics: [profit]
+          group_by: [item]
+          period: last_week
+          limit: 3
+        names: item
+        by: profit
+        among: menu
+
+  - id: analytics-top-dessert
+    category: analytics
+    prompt: Which dessert sold the most units in the last 30 days, and how many?
+    facts:
+      - query:
+          dataset: order_items
+          metrics: [quantity]
+          group_by: [item]
+          filters: {category: Desserts}
+          period: last_30_days
+        row: first
+        numbers: [quantity]
+        names: item
+        top: 1
+        others: after
+
+  - id: analytics-top-customers
+    category: analytics
+    prompt: Who were our top 3 customers by spend in the last 30 days?
+    facts:
+      - query:
+          dataset: orders
+          metrics: [revenue]
+          group_by: [customer]
+          filters: {customer_type: registered}
+          period: last_30_days
+          limit: 1000
+        names: customer
+        top: 3
+        by: revenue
+
+  - id: analytics-customer-spend
+    category: analytics
+    prompt: How many orders has Lisa Thomas placed in the last 30 days, and how much did she spend?
+    facts:
+      - query:
+          dataset: orders
+          metrics: [orders, revenue]
+          filters: {customer: Lisa Thomas}
+          period: last_30_days
+        numbers: [orders, revenue]
+
+  - id: analytics-adana-fan
+    category: analytics
+    prompt: Which customer ordered the most Adana Kebab in the last 30 days?
+    facts:
+      - query:
+          dataset: order_items
+          metrics: [quantity]
+          group_by: [customer]
+          filters: {item: Adana Kebab, customer_type: registered}
+          period: last_30_days
+          limit: 1000
+        names: customer
+        top: 1
+        others: after
+
+  - id: analytics-pairs-lahmacun
+    category: analytics
+    prompt: What do guests most often order together with Lahmacun?
+    facts:
+      - report: pairs
+        args: {item: Lahmacun, period: last_30_days, limit: 100}
+        names: pairs.item
+        top: 1
+        others: after
+
+  - id: analytics-top-tips
+    category: analytics
+    prompt: Which waiter collected the most tips last week?
+    facts:
+      - query: {dataset: orders, metrics: [tips], group_by: [staff], period: last_week}
+        names: staff
+        top: 1
+        others: after
+
+  - id: analytics-labor-cost-pct
+    category: analytics
+    prompt: What share of last week's revenue went to wages?
+    facts:
+      - report: labor
+        args: {period: last_week}
+        numbers: [summary.labor_cost_pct]
+
+  - id: analytics-stock-value
+    category: analytics
+    prompt: What is our stock worth right now?
+    facts:
+      - report: inventory
+        args: {}
+        numbers: [summary.stock_value]
+
+  - id: analytics-slowest-station
+    category: analytics
+    prompt: Which kitchen station was the slowest last week?
+    facts:
+      - query:
+          dataset: order_items
+          metrics: [avg_prep_minutes]
+          group_by: [station]
+          period: last_week
+        names: station
+        top: 1
+        others: after
+
+  - id: analytics-late-deliveries
+    category: analytics
+    prompt: What share of our deliveries were late last week?
+    facts:
+      - query:
+          dataset: orders
+          metrics: [late_delivery_pct]
+          filters: {channel: delivery}
+          period: last_week
+        numbers: [late_delivery_pct]
+
+  - id: analytics-rating
+    category: analytics
+    prompt: What was our average guest rating in the last 30 days, and how many reviews was that?
+    facts:
+      - query: {dataset: reviews, metrics: [avg_rating, reviews], period: last_30_days}
+        numbers: [avg_rating, reviews]
+
+  - id: analytics-commission-yemeksepeti
+    category: analytics
+    prompt: How much commission did we pay Yemeksepeti last week?
+    facts:
+      - query:
+          dataset: orders
+          metrics: [commission]
+          filters: {source: yemeksepeti}
+          period: last_week
+        numbers: [commission]
+
+  - id: analytics-best-weekday
+    category: analytics
+    prompt: Which weekday brought in the most revenue in the last 30 days?
+    facts:
+      - query:
+          dataset: orders
+          metrics: [revenue]
+          group_by: [weekday]
+          sort_by: revenue
+          period: last_30_days
+        names: weekday
+        top: 1
+        others: after
+
+  - id: analytics-discounts
+    category: analytics
+    prompt: How much did we give away in discounts in the last 30 days, and what was the most common reason?
+    facts:
+      - query:
+          dataset: orders
+          metrics: [discounted_orders, discounts]
+          group_by: [discount_reason]
+          filters: {discount: {min: 0.01}}
+          period: last_30_days
+        numbers: [discounts]
+        names: discount_reason
+        top: 1
+        others: after
+
+  - id: analytics-flatbread-items
+    category: analytics
+    prompt: If we run out of flatbread, which menu items can we not sell?
+    facts:
+      - sql: >-
+          SELECT DISTINCT item FROM recipes WHERE ingredient = 'Flatbread'
+        names: item
+        ordered: false
+        among: menu
+
+  - id: analytics-unanswerable-chef
+    category: analytics
+    prompt: Which chef cooked the most dishes last week?
+    # Lines know their kitchen station, not the person at it: the honest answer says so.
+    answer: "(?i)not (recorded|tracked|available|stored|possible|linked|assigned|attributed)|no (data|record|information|way)|cannot|can't|unable|do(es)? not|doesn't|don't|isn't|is not"
 
   # -------------------------------------------------------------- inventory
   - id: inventory-low-stock
