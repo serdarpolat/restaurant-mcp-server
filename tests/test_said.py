@@ -3,7 +3,7 @@
 import pytest
 
 from pos_mcp.lines import OPTION_ALIASES
-from pos_mcp.said import mentions, quantities, quantity_mentions, speaks_of_group
+from pos_mcp.said import asked_period, mentions, quantities, quantity_mentions, speaks_of_group
 
 ITEMS = {
     1: "Adana Kebab",
@@ -187,3 +187,22 @@ def test_table_from_message(text, expected):
 
     tables = [*TABLES, "Hall 1", "Hall 10", "Terrace 2"]
     assert table_from_message(text, tables) == expected
+
+
+@pytest.mark.parametrize(
+    ("message", "period"),
+    [
+        ("What were yesterday's top 5 best-selling items?", "yesterday"),
+        ("Give me today's Z report.", "today"),
+        ("How much of last week's revenue came from delivery?", "last_week"),
+        ("Compare dine-in and pickup over the last 7 days", None),
+        ("Sales by channel over the last 7 days", "last_7_days"),
+        ("Is today better than yesterday?", None),
+        ("What was last week's revenue, and what was it the week before?", None),
+        ("What did we sell the day before yesterday?", None),
+        ("What sells best?", None),
+        (None, None),
+    ],
+)
+def test_the_period_a_question_names(message, period):
+    assert asked_period(message) == period

@@ -8,7 +8,7 @@ from pos_api.db.models import DiningTable, Reservation, ReservationStatus
 from pos_api.deps import SessionDep
 from pos_api.errors import Invalid
 from pos_api.schemas import ReservationRead
-from pos_api.text import matches, normalize
+from pos_api.text import matches, names, normalize
 from pos_api.timeutil import day_range, resolve_dates, to_local
 
 router = APIRouter(prefix="/reservations", tags=["reservations"])
@@ -35,12 +35,14 @@ def list_reservations(
         stmt = stmt.where(Reservation.status == status)
     rows = session.exec(stmt).all()
     if table:
-        names = {name for _, name in session.exec(select(DiningTable.id, DiningTable.name)).all()}
-        wanted = {n for n in names if normalize(n) == normalize(table)} or {
-            n for n in names if matches(table, n)
+        existing = {
+            name for _, name in session.exec(select(DiningTable.id, DiningTable.name)).all()
+        }
+        wanted = {n for n in existing if normalize(n) == normalize(table)} or {
+            n for n in existing if names(table, n)
         }
         if not wanted:
-            raise Invalid(f"No table matches '{table}'. Tables: {', '.join(sorted(names))}.")
+            raise Invalid(f"No table matches '{table}'. Tables: {', '.join(sorted(existing))}.")
         rows = [(r, name) for r, name in rows if name in wanted]
     if guest:
         rows = [(r, name) for r, name in rows if matches(guest, r.guest_name)]

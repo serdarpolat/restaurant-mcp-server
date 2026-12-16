@@ -239,6 +239,7 @@ def test_cases_file_is_well_formed():
             "write",
             "ask",
             "approval",
+            "hard",
         }
         # something to hold the model to: a call, a question to ask, or what the answer says
         checked = [case.get(key) for key in ("expect", "ask", "facts", "answer")]

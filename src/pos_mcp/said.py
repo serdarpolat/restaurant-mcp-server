@@ -202,6 +202,14 @@ def mentions(text: str, item_name: str, table_names: Iterable[str] = ()) -> bool
     return any(_names(t, item_name) for t in _tokens(text, table_names))
 
 
+def mentions_in_full(text: str, item_name: str) -> bool:
+    """Is the item's whole name in the message ('teas' -> Tea, 'rice pudding')? Stricter than
+    mentions(), for refusing a call: there 'cold' is close enough to Cola, and 'the grilled
+    one' names the Grilled Meatballs."""
+    said = " ".join(words(text))
+    return bool(re.search(rf"(?<!\w){re.escape(' '.join(words(item_name)))}(?:e?s)?(?!\w)", said))
+
+
 # Words that say an order has no table, by themselves: the model may still default to
 # dine-in and either leave the table out or ask which table (server.py's _NO_TABLE
 # covers the same words when the model names a "table" that is really the channel).
@@ -380,3 +388,48 @@ def note_status(
     stems = _stems(user_message, table_names)
     unsaid = [w for w in extra if not _said(w, stems)]
     return ("invented", unsaid) if unsaid else ("ok", [])
+
+
+_PERIOD_WORDS = [  # English only, and the period name each phrase stands for
+    (re.compile(r"\b(?:the )?day before yesterday\b"), None),
+    (re.compile(r"\byesterday\b"), "yesterday"),
+    (re.compile(r"\b(?:today|tonight)\b"), "today"),
+    (re.compile(r"\blast week\b"), "last_week"),
+    (re.compile(r"\bthis week\b"), "this_week"),
+    (re.compile(r"\blast month\b"), "last_month"),
+    (re.compile(r"\bthis month\b"), "this_month"),
+    (re.compile(r"\b(?:last|past) (\d{1,3}) days\b"), "last_{}_days"),
+]
+# Words that make a message about more days than the one it names.
+_MORE_DAYS = re.compile(
+    r"\b(?:before|compare|compared|comparison|than|versus|vs|since|until|change|changed|usual|"
+    r"usually|normal|normally|average day|every|each|trend|between|previous|prior)\b"
+)
+
+
+def asked_period(message: str | None) -> str | None:
+    """The one period a question names ('yesterday', 'last_week', 'last_7_days'), or None
+    when it names none, several, or compares. Asked for "yesterday's top 5", a model sent
+    period='last_7_days' and presented the week's ranking as yesterday's."""
+    text = (message or "").lower()
+    if _MORE_DAYS.search(text):
+        return None
+    found = set()
+    for pattern, name in _PERIOD_WORDS:
+        for m in pattern.finditer(text):
+            if name is None or (name == "last_{}_days" and not int(m.group(1))):
+                return None
+            found.add(name.format(*m.groups()))
+    return found.pop() if len(found) == 1 else None
+
+
+_PERCENT = re.compile(r"(\d+(?:[.,]\d+)?)\s*(?:%|percent\b|per cent\b)|%\s*(\d+(?:[.,]\d+)?)")
+
+
+def discounts(message: str | None) -> set[float]:
+    """The discount percentages a message states: 'apply a 10% loyalty discount' -> {10}.
+    Empty without a word for a discount: a percentage can also be a tip."""
+    low = (message or "").lower()
+    if not re.search(r"\bdiscount|\boff\b|\bindirim|\biskonto", low):
+        return set()
+    return {float((a or b).replace(",", ".")) for a, b in _PERCENT.findall(low)}

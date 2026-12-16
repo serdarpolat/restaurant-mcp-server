@@ -16,12 +16,23 @@ import re
 import sqlite3
 import time
 from datetime import date
+from difflib import get_close_matches
 from typing import Any
 
 from sqlmodel import Session
 
 from pos_api.errors import Invalid
-from pos_api.services.analytics import TABLES, UNDATED, Data, window
+from pos_api.services.analytics import (
+    NAME_COLUMN,
+    TABLES,
+    UNDATED,
+    Data,
+    column_for,
+    table_for,
+    tables_with,
+    window,
+)
+from pos_api.timeutil import now as local_now
 from pos_api.timeutil import today
 
 # Shortcuts for the two filters almost every sales question needs.
@@ -45,9 +56,17 @@ _ALLOWED = {
     sqlite3.SQLITE_FUNCTION,
     sqlite3.SQLITE_RECURSIVE,
 }
-_COMMENTS = re.compile(r"--[^\n]*|/\*.*?\*/", re.DOTALL)
+# A string is matched first, so that a '--' inside it is text and not a comment.
+_COMMENTS = re.compile(r"('(?:[^']|'')*')|--[^\n]*|/\*.*?(?:\*/|$)", re.DOTALL)
+_FENCE = re.compile(r"^\s*```(?:sql|sqlite)?|```\s*$", re.IGNORECASE)
 _STRINGS = re.compile(r"'(?:[^']|'')*'")
 _WORD = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+
+
+_NOT_AN_ALIAS = (
+    "on|where|join|inner|left|right|full|cross|natural|outer|group|order|having|limit|union|"
+    "using|as|select|except|intersect"
+)
 
 
 def _hint() -> str:
@@ -59,7 +78,8 @@ def _hint() -> str:
 
 def _statement(sql: str) -> str:
     """The one SELECT to run, or an error that says what is allowed."""
-    text = _COMMENTS.sub(" ", sql or "").strip().rstrip(";").strip()
+    text = _FENCE.sub("", sql or "")
+    text = _COMMENTS.sub(lambda m: m.group(1) or " ", text).strip().rstrip(";").strip()
     if not text:
         raise Invalid("Empty query. Write one SELECT statement. " + _hint())
     if len(text) > MAX_SQL_LENGTH:
@@ -99,6 +119,213 @@ def _load(db: sqlite3.Connection, name: str, rows: list[dict[str, Any]]) -> None
     )
 
 
+def _local_clock(text: str) -> str:
+    """SQLite's clock is UTC, the tables are in the restaurant's time: for the first hours of
+    the day date('now') was yesterday."""
+    now = local_now()
+    text = re.sub(r",\s*'(?:localtime|utc)'", "", text, flags=re.IGNORECASE)
+    # DATE('-29'), DATE('-30', today()) and DATE('today') are NULL in SQLite, and a comparison
+    # with NULL keeps no row: "0 refunds in the last 30 days" (13), with no error to see.
+    days = r"'\s*([+-]\d+)(?:\s*days?)?\s*'"
+    clock = r"(?:today\s*\(\s*\)|current_date|'now'|'today')"
+    text = re.sub(
+        rf"\bdate\s*\(\s*{days}\s*(?:,\s*{clock}\s*)?\)",
+        r"date('now', '\1 days')",
+        text,
+        flags=re.IGNORECASE,
+    )
+    text = re.sub(
+        rf"\bdate\s*\(\s*({clock})\s*,\s*{days}\s*\)",
+        r"date(\1, '\2 days')",
+        text,
+        flags=re.IGNORECASE,
+    )
+    text = re.sub(r"\bdate\s*\(\s*'today'", "date('now'", text, flags=re.IGNORECASE)
+    text = re.sub(
+        r"\bdate\s*\(\s*'yesterday'\s*\)", "date('now', '-1 days')", text, flags=re.IGNORECASE
+    )
+    text = re.sub(r"'now'", f"'{now:%Y-%m-%d %H:%M:%S}'", text, flags=re.IGNORECASE)
+    for word, value in (
+        ("current_date", f"'{now:%Y-%m-%d}'"),
+        ("current_timestamp", f"'{now:%Y-%m-%d %H:%M:%S}'"),
+        ("current_time", f"'{now:%H:%M:%S}'"),
+    ):
+        text = _outside_strings(rf"\b{word}\b", value, text)
+    return text
+
+
+def _quoted_columns(text: str, wanted: list[str]) -> str | None:
+    """SQLite reads "name" as the text 'name' when no such column exists: SELECT "name" FROM
+    menu answered 'name' for every dish. Refuse it where a column is meant, not a value."""
+    for m in re.finditer(r"(\S*)\s*\"(\w+)\"", _STRINGS.sub("''", text)):
+        before, name = m.group(1), m.group(2)
+        if re.search(r"(?:[=<>(]|\b(?:like|as|glob))$", before, re.IGNORECASE):
+            continue
+        if any(c.name == name.lower() for t in wanted for c in TABLES[t][1]):
+            continue
+        for table in wanted:
+            if (name.lower() in ("id", "name")) and (right := column_for(table, name)):
+                return f'SQL error: no column "{name}", {table} calls it {right}.'
+    return None
+
+
+def _tables_in(text: str) -> list[str]:
+    mentioned = {w.lower() for w in _WORD.findall(_STRINGS.sub("''", text))}
+    wanted = [t for t in TABLES if t in mentioned]
+    for view, (base, _, _) in VIEWS.items():
+        if view in mentioned and base not in wanted:
+            wanted.append(base)
+    return wanted
+
+
+def _create_views(db: sqlite3.Connection, tables: list[str]) -> None:
+    for view, (base, select_sql, _) in VIEWS.items():
+        if base in tables:
+            db.execute(f"CREATE VIEW {view} AS {select_sql}")
+
+
+def _outside_strings(pattern: str, replacement: str, text: str) -> str:
+    """Replace names in the SQL, never in the text values it compares with."""
+    parts = re.split(r"('(?:[^']|'')*')", text)
+    return "".join(
+        part if n % 2 else re.sub(pattern, replacement, part, flags=re.IGNORECASE)
+        for n, part in enumerate(parts)
+    )
+
+
+def _sources(text: str) -> dict[str, str]:
+    """What the query calls each table: {'r': 'recipes', 'recipes': 'recipes'}."""
+    bases = {**{t: t for t in TABLES}, **{v: base for v, (base, _, _) in VIEWS.items()}}
+    names = "|".join(bases)
+    found = {}
+    for m in re.finditer(
+        rf"(?:\bfrom|\bjoin|,)\s+({names})\b(?:\s+(?:as\s+)?(?!(?:{_NOT_AN_ALIAS})\b)(\w+))?",
+        _STRINGS.sub("''", text),
+        re.IGNORECASE,
+    ):
+        base = bases[m.group(1).lower()]
+        found[m.group(1).lower()] = base
+        if m.group(2):
+            found[m.group(2).lower()] = base
+    return found
+
+
+def _repair(text: str) -> tuple[list[str], str | None]:
+    """Every wrong name in the query, and the query with all of them put right.
+
+    SQLite names one wrong column at a time. A model that had guessed three of them got
+    the list of columns with the first, resent the same statement four times and told the
+    user that recipes are not recorded. So: find them all, and hand back a statement that
+    compiles. It is not run in the model's place - the model must see what was changed.
+    None instead of a statement when a name could only be guessed at.
+    """
+    db = sqlite3.connect(":memory:")
+    problems: list[str] = []
+    try:
+        for name in TABLES:
+            _load(db, name, [])
+        _create_views(db, list(TABLES))
+        db.create_function("today", 0, lambda: "", deterministic=True)
+        for _ in range(15):
+            try:
+                db.execute("EXPLAIN " + text)
+                return problems, text if problems else None
+            except sqlite3.Error as exc:
+                message = str(exc)
+            kind, _, name = message.partition(": ")
+            if kind == "no such table":
+                right = table_for(name)
+                if not right:
+                    return [*problems, f"no table '{name}'."], None
+                problems.append(f"no table '{name}', it is {right}.")
+                text = _outside_strings(rf"\b{re.escape(name)}\b", right, text)
+            elif kind == "no such column":
+                problem, old, new = _wrong_column(name.split(" - ")[0], _sources(text), text)
+                problems.append(problem)
+                if not new:
+                    return problems, None
+                text = _outside_strings(rf"(?<![\w.]){re.escape(old)}\b", new, text)
+            else:  # names are right now, something else is not
+                return ([*problems, f"Then: {message}."] if problems else []), None
+        return problems, None
+    finally:
+        db.close()
+
+
+def _wrong_column(name: str, sources: dict[str, str], text: str) -> tuple[str, str, str | None]:
+    """(what is wrong, the text to replace, its replacement or None)."""
+    alias, dot, column = name.rpartition(".")
+    if dot:
+        table = sources.get(alias.lower())
+        if not table and re.search(rf"\b{re.escape(alias)}\s+as\s*\(", text, re.IGNORECASE):
+            return f"no column {name}: {alias} has only what its SELECT names.", name, None
+        if not table:
+            known = ", ".join(f"{a} ({t})" if a != t else a for a, t in sources.items())
+            return f"'{alias}' in {name} is not a table of this query. It has: {known}.", name, None
+        tables = [table]
+    else:
+        tables = list(dict.fromkeys(sources.values()))
+    meant = {t: c for t in tables if (c := column_for(t, column))}
+    if column.lower() in meant.values():
+        return _out_of_reach(name, column.lower(), tables), name, None
+    if len(set(meant.values())) == 1:
+        right = next(iter(meant.values()))
+        where = next(iter(meant)) if len(meant) == 1 else " and ".join(meant)
+        return f"no column {name}, {where} calls it {right}.", name, f"{alias}{dot}{right}"
+    if len(meant) > 1:
+        choices = " or ".join(f"{t}.{c}" for t, c in meant.items())
+        return f"no column {name}: {choices}?", name, None
+    elsewhere = [t for t in tables_with(column) if t not in tables]
+    if column.lower().endswith("_id") and column.lower() != "order_id":
+        problem = (
+            f"no column {name}: {', '.join(tables)} has no such id. Join on the name instead: "
+            "item, ingredient, staff, table_name and supplier are the same in every table."
+        )
+        return problem, name, None
+    parts = {p for p in column.lower().split("_") if len(p) > 2}
+    near = [c.name for t in tables for c in TABLES[t][1] if parts & {*c.name.split("_")}]
+    hint = (
+        f" It is a column of {', '.join(elsewhere)}."
+        if elsewhere
+        else f" Is it {' or '.join(dict.fromkeys(near))}?"  # orders_paid: there is orders
+        if near
+        else " No table has it: if the question needs it, it is not recorded. Tell the user so."
+    )
+    return f"no column {name} in {', '.join(tables) or 'the query'}.{hint}", name, None
+
+
+def _out_of_reach(name: str, column: str, tables: list[str]) -> str:
+    """A right name in the wrong place: SELECT item FROM sold_items WHERE ingredient IN
+    (SELECT ingredient FROM ingredients ...). The subquery has the column, the query around it
+    does not. Told only "no such column", the model gave up and said it is not recorded."""
+
+    def has(table: str, wanted: str) -> bool:
+        return any(c.name == wanted for c in TABLES[table][1])
+
+    having = [t for t in tables if has(t, column)]
+    without = [t for t in tables if not has(t, column)]
+    if not without:
+        return f"{name} is used where its table ({', '.join(having)}) is not in the FROM."
+    problem = (
+        f"{', '.join(without)} has no column {column}; {', '.join(having)} has it, but a column "
+        "of another SELECT cannot be used there."
+    )
+    for table in without:
+        key = NAME_COLUMN.get(table)
+        link = next((t for t in tables_with(column) if key and t != table and has(t, key)), None)
+        if link:
+            columns = ", ".join(c.name for c in TABLES[link][1])
+            return (
+                f"{problem} The table with both {key} and {column} is {link}({columns}): read it "
+                f"alone, or write WHERE {key} IN (SELECT {key} FROM {link} WHERE ...)."
+            )
+    return problem
+
+
+def _resend(fixed: str | None) -> str:
+    return f" This version works, send it: {' '.join(fixed.split())}" if fixed else ""
+
+
 def run(
     session: Session,
     sql: str,
@@ -121,21 +348,22 @@ def run(
             "date column or pass period)"
         }
 
-    mentioned = {w.lower() for w in _WORD.findall(_STRINGS.sub("''", text))}
-    wanted = [t for t in TABLES if t in mentioned]
-    for view, (base, _, _) in VIEWS.items():
-        if view in mentioned and base not in wanted:
-            wanted.append(base)
+    text = _local_clock(text)
+    wanted = _tables_in(text)
     if not wanted:
+        problems, fixed = _repair(text)
+        if problems:
+            raise Invalid(f"SQL error: {' '.join(problems)}{_resend(fixed) or ' ' + _hint()}")
         raise Invalid("The query reads none of the tables. " + _hint())
+
+    if problem := _quoted_columns(text, wanted):
+        raise Invalid(problem)
 
     db = sqlite3.connect(":memory:")
     try:
         for name in wanted:
             _load(db, name, data.table(name))
-        for view, (base, select_sql, _) in VIEWS.items():
-            if base in wanted:
-                db.execute(f"CREATE VIEW {view} AS {select_sql}")
+        _create_views(db, wanted)
         db.create_function("today", 0, lambda: today().isoformat(), deterministic=True)
         db.commit()
 
@@ -143,24 +371,24 @@ def run(
         deadline = time.monotonic() + TIMEOUT_SECONDS
         db.set_progress_handler(lambda: time.monotonic() > deadline, 20_000)
         db.set_authorizer(_authorize)
+        db.setlimit(sqlite3.SQLITE_LIMIT_LENGTH, 1_000_000)  # printf('%.*c', 500000000, 'x')
         try:
             cursor = db.execute(text)
-            names = [d[0] for d in cursor.description or []]
+            names = _distinct_names([d[0] for d in cursor.description or []])
             fetched = cursor.fetchmany(limit + 1)
         except sqlite3.Error as exc:
-            raise Invalid(_explain(str(exc), wanted)) from None
+            raise Invalid(_explain(str(exc), wanted, text)) from None
+        notes = _doubts(db, text, wanted)
     finally:
         db.close()
 
-    rows = [
-        {n: (round(v, 4) if isinstance(v, float) else v) for n, v in zip(names, row, strict=True)}
-        for row in fetched[:limit]
-    ]
+    rows = [{n: _plain(v) for n, v in zip(names, row, strict=True)} for row in fetched[:limit]]
     return {
         **info,
         "tables_read": {
             name: ("this period" if cut and name not in UNDATED else "all rows") for name in wanted
         },
+        **({"note": " ".join(notes)} if notes else {}),
         "columns": names,
         "rows": rows,
         "row_count": len(rows),
@@ -168,7 +396,110 @@ def run(
     }
 
 
-def _explain(message: str, wanted: list[str]) -> str:
+def _plain(value: Any) -> Any:
+    if isinstance(value, float):
+        return round(value, 4)
+    return value.hex() if isinstance(value, bytes) else value
+
+
+def _distinct_names(names: list[str]) -> list[str]:
+    """Two columns of one name would be one key in the answer: item, item -> item, item_2."""
+    out: list[str] = []
+    for name in names:
+        n, unique = 2, name
+        while unique in out:
+            unique, n = f"{name}_{n}", n + 1
+        out.append(unique)
+    return out
+
+
+def _doubts(db: sqlite3.Connection, text: str, wanted: list[str]) -> list[str]:
+    """What is probably wrong with a query that ran. A failed query is tried again; one that
+    runs and means something else ends up in the answer as a figure."""
+    bare = _STRINGS.sub("''", text)
+    words = {w.lower() for w in _WORD.findall(bare)}
+    sources = _sources(text)
+    notes = []
+    if words & {"orders", "order_items"} and not words & {
+        "status",
+        "order_status",
+        "sales",
+        "sold_items",
+    }:
+        notes.append(
+            "These rows include cancelled and open orders (and voided lines). For sales, read "
+            "FROM sales instead of orders and sold_items instead of order_items."
+        )
+
+    # SUM(o.total) over orders joined with their lines counts an order once per line.
+    whole = {
+        "total",
+        "subtotal",
+        "discount",
+        "tip",
+        "tax",
+        "commission",
+        "delivery_fee",
+        "refunded",
+    }
+    for m in re.finditer(r"\b(?:sum|avg|total)\s*\(\s*(?:(\w+)\.)?(\w+)\s*\)", bare, re.IGNORECASE):
+        alias, column = (m.group(1) or "").lower(), m.group(2).lower()
+        of_orders = sources.get(alias) == "orders" if alias else "orders" in sources.values()
+        joined = {"order_items", "payments", "refunds"} & set(sources.values())
+        if column in whole and of_orders and joined and bare.lower().count("select") == 1:
+            notes.append(
+                f"WRONG TOTAL: joined with {min(joined)}, each order is repeated once per "
+                f"row of it, so {m.group(0)} counts an order several times. Sum line_total of "
+                "sold_items, or leave the join out."
+            )
+            break
+
+    if re.search(
+        r"\b(?:opened|closed)_at\b[^()]*?(?:between\s+'[^']*'\s+and|<=)\s*'\d{4}-\d\d-\d\d'",
+        text,
+        re.IGNORECASE,
+    ):
+        notes.append(
+            "opened_at and closed_at hold a time too, so the last day is left out here. Compare "
+            "the column date instead."
+        )
+    return notes + _unknown_values(db, text, sources)
+
+
+_COMPARED = re.compile(
+    r"(?:(\w+)\.)?\b(\w+)\s*(?:(?:=|==)\s*((?:'(?:[^']|'')*')|\d+)|in\s*\(([^()]*)\))",
+    re.IGNORECASE,
+)
+_VALUE = re.compile(r"'((?:[^']|'')*)'|(\d+)")
+
+
+def _unknown_values(db: sqlite3.Connection, text: str, sources: dict[str, str]) -> list[str]:
+    """Values the query compares a text column with that no row has: channel = 'dine_in' is
+    an answer of 0, not an error, and 'no dine-in orders' is what the user was told."""
+    db.set_authorizer(None)
+    notes = []
+    for alias, column, value, listed in _COMPARED.findall(text):
+        tables = [sources[alias.lower()]] if alias.lower() in sources else set(sources.values())
+        for table in tables:
+            spec = next((c for c in TABLES[table][1] if c.name == column.lower()), None)
+            if not spec or spec.kind != "text" or spec.name in ("date", "month", "week"):
+                continue
+            rows = db.execute(
+                f'SELECT DISTINCT "{spec.name}" FROM "{table}" WHERE "{spec.name}" IS NOT NULL'
+            )
+            existing = [str(v) for (v,) in rows]
+            known = {v.lower() for v in existing}
+            for quoted, number in _VALUE.findall(value or listed):
+                wanted = quoted.replace("''", "'") or number
+                if wanted and existing and wanted.lower() not in known:
+                    near = get_close_matches(wanted, existing, n=3, cutoff=0.5)
+                    shown = sorted(existing)[:20] if len(existing) <= 20 else near
+                    valid = f" It has: {', '.join(shown)}." if shown else ""
+                    notes.append(f"No row here has {table}.{spec.name} = '{wanted}'.{valid}")
+    return list(dict.fromkeys(notes))[:5]
+
+
+def _explain(message: str, wanted: list[str], text: str) -> str:
     """A database error, with what the model needs to fix the query."""
     low = message.lower()
     if "interrupted" in low:
@@ -179,14 +510,20 @@ def _explain(message: str, wanted: list[str]) -> str:
         )
     if "not authorized" in low or "prohibited" in low:
         return "Only reading is allowed: a single SELECT over the analytic tables. " + _hint()
-    if "no such table" in low:
-        return f"SQL error: {message}. " + _hint()
-    if "no such column" in low:
+    if "no such table" in low or "no such column" in low:
+        problems, fixed = _repair(text)
+        what = f"SQL error: {message}. {' '.join(problems)}"
+        if fixed:
+            return what + _resend(fixed)
+        if "no such table" in low:
+            return f"{what} {_hint()}"
         columns = "; ".join(
             f"{name}({', '.join(c.name for c in TABLES[name][1])})" for name in wanted
         )
-        return f"SQL error: {message}. Columns: {columns}."
+        return f"{what} Columns: {columns}."
     return (
-        f"SQL error: {message}. This is SQLite: use strftime/date for dates, || to join "
-        "text, CAST(x AS REAL) for decimals. today() returns today's local date."
+        f"SQL error: {message}. This is SQLite. The tables have date, month, week, weekday, hour "
+        "and daypart ready to group by; the last 7 days: date >= date(today(), '-6 days') (no "
+        "NOW, INTERVAL, DATE_TRUNC or EXTRACT); LIMIT instead of TOP; || joins text; "
+        "CAST(x AS REAL) for decimals."
     )

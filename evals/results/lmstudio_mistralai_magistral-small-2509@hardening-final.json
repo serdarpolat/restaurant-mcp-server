@@ -1,0 +1,1136 @@
+[
+  {
+    "id": "analytics-revenue-vs-week-before",
+    "category": "analytics",
+    "prompt": "What was last week's revenue, and what was it the week before?",
+    "passed": true,
+    "tool_ok": true,
+    "reasons": [],
+    "trajectory": {
+      "calls": [
+        {
+          "tool": "get_sales_report",
+          "args": {
+            "period": "last_week"
+          },
+          "is_error": false,
+          "result": "{\"date_from\": \"2026-12-07\", \"date_to\": \"2026-12-13\", \"group_by\": \"day\", \"total_orders\": 756, \"total_revenue\": \"1,761,169.00\", \"avg_ticket\": \"2,329.59\", \"rows\": [{\"key\": \"2026-12-07\", \"orders\": 82, \"revenue\": \"213,002.00\", \"avg_ticket\": \"2,597.59\"}, {\"key\": \"2026-12-08\", \"orders\": 80, \"revenue\": \"194,317.50\", \"avg_ticket\": \"2,428.97\"}, {\"key\": \"2026-12-09\", \"orders\": 97, \"revenue\": \"226,225.00\", \"avg_ticket\": \"2,332.22\"}, {\"key\": \"2026-12-10\", \"orders\": 103, \"revenue\": \"218,698.00\", \"avg_ticket\": \"2,123.28\"}, {\"key\": \"2026-12-11\", \"orders\": 111, \"revenue\": \"263,983.50\", \"avg_ticket\": \"2,378.23\"}, {\"key\": \"2026-12-12\", \"orders\": 144, \"revenue\": \"326,369.25\", \"avg_ticket\": \"2,266.45\"}, {\"key\": \"2026-12-13\", \"orders\": 139, \"revenue\": \"318,573.75\", \"avg_ticket\": \"2,291.90\"}]}"
+        },
+        {
+          "tool": "get_sales_report",
+          "args": {
+            "period": "week_before_last"
+          },
+          "is_error": false,
+          "result": "{\"date_from\": \"2026-11-30\", \"date_to\": \"2026-12-06\", \"group_by\": \"day\", \"total_orders\": 710, \"total_revenue\": \"1,586,421.00\", \"avg_ticket\": \"2,234.40\", \"rows\": [{\"key\": \"2026-11-30\", \"orders\": 71, \"revenue\": \"160,399.00\", \"avg_ticket\": \"2,259.14\"}, {\"key\": \"2026-12-01\", \"orders\": 83, \"revenue\": \"183,512.00\", \"avg_ticket\": \"2,210.99\"}, {\"key\": \"2026-12-02\", \"orders\": 84, \"revenue\": \"194,685.50\", \"avg_ticket\": \"2,317.68\"}, {\"key\": \"2026-12-03\", \"orders\": 94, \"revenue\": \"208,579.00\", \"avg_ticket\": \"2,218.93\"}, {\"key\": \"2026-12-04\", \"orders\": 110, \"revenue\": \"249,079.00\", \"avg_ticket\": \"2,264.35\"}, {\"key\": \"2026-12-05\", \"orders\": 129, \"revenue\": \"296,042.00\", \"avg_ticket\": \"2,294.90\"}, {\"key\": \"2026-12-06\", \"orders\": 139, \"revenue\": \"294,124.50\", \"avg_ticket\": \"2,116.00\"}]}"
+        }
+      ],
+      "final_text": "Last week (December 7 to December 13), the revenue was TRY 1,761,169 with an average ticket of TRY 2,329.59.\n\nThe week before that (November 30 to December 6), the revenue was TRY 1,586,421 with an average ticket of TRY 2,234.40.",
+      "approvals_asked": [],
+      "input_tokens": 35001,
+      "output_tokens": 119,
+      "seconds": 3.7,
+      "error": null
+    },
+    "run": 1,
+    "language": "en",
+    "answer_language": "en",
+    "answer_matches_saved": null,
+    "language_ok": true
+  },
+  {
+    "id": "analytics-delivery-revenue",
+    "category": "analytics",
+    "prompt": "How much of last week's revenue came from delivery?",
+    "passed": true,
+    "tool_ok": true,
+    "reasons": [],
+    "trajectory": {
+      "calls": [
+        {
+          "tool": "get_sales_report",
+          "args": {
+            "date_from": "-6",
+            "date_to": "today",
+            "group_by": "channel",
+            "period": "last_week"
+          },
+          "is_error": false,
+          "result": "{\"date_from\": \"2026-12-07\", \"date_to\": \"2026-12-13\", \"group_by\": \"channel\", \"total_orders\": 756, \"total_revenue\": \"1,761,169.00\", \"avg_ticket\": \"2,329.59\", \"rows\": [{\"key\": \"delivery\", \"orders\": 139, \"revenue\": \"225,740.50\", \"avg_ticket\": \"1,624.03\", \"orders_share_pct\": 18.4, \"revenue_share_pct\": 12.8}, {\"key\": \"dineIn\", \"orders\": 518, \"revenue\": \"1,425,151.50\", \"avg_ticket\": \"2,751.26\", \"orders_share_pct\": 68.5, \"revenue_share_pct\": 80.9}, {\"key\": \"pickup\", \"orders\": 99, \"revenue\": \"110,277.00\", \"avg_ticket\": \"1,113.91\", \"orders_share_pct\": 13.1, \"revenue_share_pct\": 6.3}]}"
+        }
+      ],
+      "final_text": "Last week (Dec 7-13), delivery orders accounted for 12.8% of your revenue, amounting to ₺225,740.50.",
+      "approvals_asked": [],
+      "input_tokens": 34380,
+      "output_tokens": 76,
+      "seconds": 1.91,
+      "error": null
+    },
+    "run": 1,
+    "language": "en",
+    "answer_language": "en",
+    "answer_matches_saved": null,
+    "language_ok": true
+  },
+  {
+    "id": "analytics-customer-spend",
+    "category": "analytics",
+    "prompt": "How many orders has Lisa Thomas placed in the last 30 days, and how much did she spend?",
+    "passed": true,
+    "tool_ok": true,
+    "reasons": [],
+    "trajectory": {
+      "calls": [
+        {
+          "tool": "analyze",
+          "args": {
+            "dataset": "order_items",
+            "metrics": [
+              "orders"
+            ],
+            "filters": {
+              "customer": "Lisa Thomas"
+            },
+            "period": "last_30_days"
+          },
+          "is_error": false,
+          "result": "{\"period\": \"last_30_days\", \"date_from\": \"2026-11-17\", \"date_to\": \"2026-12-16\", \"days\": 30, \"dataset\": \"order_items\", \"group_by\": [], \"filters\": {\"customer\": \"Lisa Thomas\", \"order_status\": \"paid\", \"status\": \"active\"}, \"rows\": [{\"orders\": 10}], \"row_count\": 1, \"truncated\": false, \"totals\": {\"orders\": 10}, \"rows_counted\": 71}"
+        },
+        {
+          "tool": "analyze",
+          "args": {
+            "dataset": "payments",
+            "metrics": [
+              "amount_paid"
+            ],
+            "filters": {
+              "customer": "Lisa Thomas"
+            },
+            "period": "last_30_days",
+            "user_message": ""
+          },
+          "is_error": true,
+          "result": "Error executing tool analyze: POS API error 422: Unknown metric for payments 'amount_paid'. Did you mean amount? Valid: payments, amount, avg_amount."
+        },
+        {
+          "tool": "analyze",
+          "args": {
+            "dataset": "payments",
+            "metrics": [
+              "amount"
+            ],
+            "filters": {
+              "customer": "Lisa Thomas"
+            },
+            "period": "last_30_days"
+          },
+          "is_error": true,
+          "result": "Error executing tool analyze: POS API error 422: Unknown column of payments 'customer'. Valid: payment_id, order_id, date, month, week, weekday, hour, daypart, method, amount, channel. That is a column of orders, order_items, customers: dataset='orders' if the question is about that, or join it to payments with query_data (describe_data shows the columns)."
+        },
+        {
+          "tool": "query_data",
+          "args": {
+            "sql": "SELECT c.customer_id, COUNT(DISTINCT o.order_id) AS order_count, SUM(p.amount) AS total_spent\nFROM customers c\nJOIN orders o ON c.customer_id = o.customer_id\nLEFT JOIN payments p ON o.order_id = p.order_id\nWHERE c.name = 'Lisa Thomas'\nAND o.date BETWEEN '2026-11-17' AND '2026-12-16'\nGROUP BY c.customer_id;",
+            "period": "last_30_days",
+            "date_from": "2026-11-17",
+            "date_to": "2026-12-16"
+          },
+          "is_error": true,
+          "result": "Error executing tool query_data: POS API error 422: SQL error: no such column: c.name. no column c.name, customers calls it customer. This version works, send it: SELECT c.customer_id, COUNT(DISTINCT o.order_id) AS order_count, SUM(p.amount) AS total_spent FROM customers c JOIN orders o ON c.customer_id = o.customer_id LEFT JOIN payments p ON o.order_id = p.order_id WHERE c.customer = 'Lisa Thomas' AND o.date BETWEEN '2026-11-17' AND '2026-12-16' GROUP BY c.customer_id"
+        },
+        {
+          "tool": "query_data",
+          "args": {
+            "sql": "SELECT c.customer_id, COUNT(DISTINCT o.order_id) AS order_count, SUM(p.amount) AS total_spent\nFROM customers c\nJOIN orders o ON c.customer_id = o.customer_id\nLEFT JOIN payments p ON o.order_id = p.order_id\nWHERE c.customer = 'Lisa Thomas'\nAND o.date BETWEEN '2026-11-17' AND '2026-12-16'\nGROUP BY c.customer_id;",
+            "period": "last_30_days",
+            "date_from": "2026-11-17",
+            "date_to": "2026-12-16"
+          },
+          "is_error": false,
+          "result": "{\"period\": \"last_30_days\", \"date_from\": \"2026-11-17\", \"date_to\": \"2026-12-16\", \"days\": 30, \"tables_read\": {\"orders\": \"this period\", \"customers\": \"all rows\", \"payments\": \"this period\"}, \"note\": \"These rows include cancelled and open orders (and voided lines). For sales, read FROM sales instead of orders and sold_items instead of order_items.\", \"columns\": [\"customer_id\", \"order_count\", \"total_spent\"], \"rows\": [{\"customer_id\": 291, \"order_count\": 10, \"total_spent\": \"20,794.00\"}], \"row_count\": 1, \"truncated\": false}"
+        }
+      ],
+      "final_text": "Lisa Thomas placed **10 orders** and spent **₺20,794.00** in the last 30 days (from November 17 to December 16).",
+      "approvals_asked": [],
+      "input_tokens": 87448,
+      "output_tokens": 470,
+      "seconds": 11.89,
+      "error": null
+    },
+    "run": 1,
+    "language": "en",
+    "answer_language": "en",
+    "answer_matches_saved": null,
+    "language_ok": true
+  },
+  {
+    "id": "hard-week-before-last",
+    "category": "hard",
+    "prompt": "How much revenue did we make the week before last?",
+    "passed": true,
+    "tool_ok": true,
+    "reasons": [],
+    "trajectory": {
+      "calls": [
+        {
+          "tool": "get_sales_report",
+          "args": {
+            "date_from": "-13",
+            "date_to": "-7"
+          },
+          "is_error": false,
+          "result": "{\"check\": \"If the user said 'last week' or 'the week before last', 2026-12-03 to 2026-12-09 are the WRONG days (a week is Monday to Sunday). Do not answer with them: call again now with period='last_week' or period='week_before_last', no dates, and every other argument as it was.\", \"date_from\": \"2026-12-03\", \"date_to\": \"2026-12-09\", \"group_by\": \"day\", \"total_orders\": 731, \"total_revenue\": \"1,681,369.00\", \"avg_ticket\": \"2,300.09\", \"rows\": [{\"key\": \"2026-12-03\", \"orders\": 94, \"revenue\": \"208,579.00\", \"avg_ticket\": \"2,218.93\"}, {\"key\": \"2026-12-04\", \"orders\": 110, \"revenue\": \"249,079.00\", \"avg_ticket\": \"2,264.35\"}, {\"key\": \"2026-12-05\", \"orders\": 129, \"revenue\": \"296,042.00\", \"avg_ticket\": \"2,294.90\"}, {\"key\": \"2026-12-06\", \"orders\": 139, \"revenue\": \"294,124.50\", \"avg_ticket\": \"2,116.00\"}, {\"key\": \"2026-12-07\", \"orders\": 82, \"revenue\": \"213,002.00\", \"avg_ticket\": \"2,597.59\"}, {\"key\": \"2026-12-08\", \"orders\": 80, \"revenue\": \"194,317.50\", \"avg_ticket\": \"2,428.97\"}, {\"key\": \"2026-12-09\", \"orders\": 97, \"revenue\": \"226,225.00\", \"avg_ticket\": \"2,332.22\"}]}"
+        },
+        {
+          "tool": "get_sales_report",
+          "args": {
+            "period": "week_before_last"
+          },
+          "is_error": false,
+          "result": "{\"date_from\": \"2026-11-30\", \"date_to\": \"2026-12-06\", \"group_by\": \"day\", \"total_orders\": 710, \"total_revenue\": \"1,586,421.00\", \"avg_ticket\": \"2,234.40\", \"rows\": [{\"key\": \"2026-11-30\", \"orders\": 71, \"revenue\": \"160,399.00\", \"avg_ticket\": \"2,259.14\"}, {\"key\": \"2026-12-01\", \"orders\": 83, \"revenue\": \"183,512.00\", \"avg_ticket\": \"2,210.99\"}, {\"key\": \"2026-12-02\", \"orders\": 84, \"revenue\": \"194,685.50\", \"avg_ticket\": \"2,317.68\"}, {\"key\": \"2026-12-03\", \"orders\": 94, \"revenue\": \"208,579.00\", \"avg_ticket\": \"2,218.93\"}, {\"key\": \"2026-12-04\", \"orders\": 110, \"revenue\": \"249,079.00\", \"avg_ticket\": \"2,264.35\"}, {\"key\": \"2026-12-05\", \"orders\": 129, \"revenue\": \"296,042.00\", \"avg_ticket\": \"2,294.90\"}, {\"key\": \"2026-12-06\", \"orders\": 139, \"revenue\": \"294,124.50\", \"avg_ticket\": \"2,116.00\"}]}"
+        }
+      ],
+      "final_text": "You asked for the week before last: the sales were from Sunday, November 30 to Saturday, December 6.\n\nTotal revenue: 1,586,421₺ (710 orders, average ticket 2,234₺).\n\nDaily revenue:\n- Nov 30: 160,399₺\n- Dec 1: 183,512₺\n- Dec 2: 194,685.5₺\n- Dec 3: 208,579₺\n- Dec 4: 249,079₺\n- Dec 5: 296,042₺ (highest)\n- Dec 6: 294,124.5₺",
+      "approvals_asked": [],
+      "input_tokens": 52681,
+      "output_tokens": 217,
+      "seconds": 5.18,
+      "error": null
+    },
+    "run": 1,
+    "language": "en",
+    "answer_language": "en",
+    "answer_matches_saved": null,
+    "language_ok": true
+  },
+  {
+    "id": "hard-refunds",
+    "category": "hard",
+    "prompt": "How many refunds did we give in the last 30 days, and how much money was that?",
+    "passed": true,
+    "tool_ok": true,
+    "reasons": [],
+    "trajectory": {
+      "calls": [
+        {
+          "tool": "analyze",
+          "args": {
+            "dataset": "refunds",
+            "metrics": [
+              "count",
+              "amount"
+            ],
+            "period": "last_30_days"
+          },
+          "is_error": false,
+          "result": "{\"period\": \"last_30_days\", \"date_from\": \"2026-11-17\", \"date_to\": \"2026-12-16\", \"days\": 30, \"dataset\": \"refunds\", \"group_by\": [], \"filters\": {}, \"rows\": [{\"refunds\": 13, \"amount\": \"23,077.40\"}], \"row_count\": 1, \"truncated\": false, \"totals\": {\"refunds\": 13, \"amount\": \"23,077.40\"}, \"rows_counted\": 13}"
+        }
+      ],
+      "final_text": "In the last 30 days (from November 17th to December 16th), you gave out a total of 13 refunds, amounting to 23,077.40 TRY.",
+      "approvals_asked": [],
+      "input_tokens": 34238,
+      "output_tokens": 82,
+      "seconds": 1.97,
+      "error": null
+    },
+    "run": 1,
+    "language": "en",
+    "answer_language": "en",
+    "answer_matches_saved": null,
+    "language_ok": true
+  },
+  {
+    "id": "hard-top-supplier",
+    "category": "hard",
+    "prompt": "Which supplier did we buy the most from, in money, in the last 30 days?",
+    "passed": true,
+    "tool_ok": true,
+    "reasons": [],
+    "trajectory": {
+      "calls": [
+        {
+          "tool": "analyze",
+          "args": {
+            "dataset": "expenses",
+            "metrics": [
+              "total_spent"
+            ],
+            "group_by": [
+              "supplier"
+            ],
+            "period": "last_30_days",
+            "sort_by": "total_spent",
+            "order": "desc",
+            "limit": 1,
+            "user_message": "Which supplier did we buy the most from, in money, in the last 30 days?"
+          },
+          "is_error": true,
+          "result": "Error executing tool analyze: POS API error 422: Unknown metric for expenses 'total_spent'. Valid: amount, entries, avg_amount."
+        },
+        {
+          "tool": "query_data",
+          "args": {
+            "sql": "SELECT supplier, SUM(amount) AS total_spent FROM expenses WHERE date >= DATE('-30') GROUP BY supplier ORDER BY total_spent DESC LIMIT 1;",
+            "period": "last_30_days",
+            "limit": 1,
+            "user_message": "Which supplier did we buy the most from, in money, in the last 30 days?"
+          },
+          "is_error": true,
+          "result": "Error executing tool query_data: POS API error 422: SQL error: no such column: supplier. no column supplier in expenses. It is a column of ingredients, stock_movements, suppliers. Columns: expenses(expense_id, date, month, week, weekday, category, amount, note)."
+        },
+        {
+          "tool": "query_data",
+          "args": {
+            "sql": "SELECT * FROM suppliers;",
+            "limit": 10
+          },
+          "is_error": false,
+          "result": "{\"period\": \"all_time (no period given: the tables hold every day; filter on the date column or pass period)\", \"tables_read\": {\"suppliers\": \"all rows\"}, \"columns\": [\"supplier\", \"category\", \"lead_time_days\", \"ingredients\"], \"rows\": [{\"supplier\": \"Anatolia Meats\", \"category\": \"meat\", \"lead_time_days\": 1, \"ingredients\": 4}, {\"supplier\": \"Bosphorus Beverages\", \"category\": \"beverages\", \"lead_time_days\": 3, \"ingredients\": 6}, {\"supplier\": \"Golden Crust Bakery\", \"category\": \"bakery\", \"lead_time_days\": 1, \"ingredients\": 3}, {\"supplier\": \"Green Valley Produce\", \"category\": \"produce\", \"lead_time_days\": 1, \"ingredients\": 6}, {\"supplier\": \"Meadow Dairy\", \"category\": \"dairy\", \"lead_time_days\": 2, \"ingredients\": 5}, {\"supplier\": \"Silk Road Dry Goods\", \"category\": \"dry goods\", \"lead_time_days\": 4, \"ingredients\": 3}, {\"supplier\": \"Sweet House Desserts\", \"category\": \"desserts\", \"lead_time_days\": 2, \"ingredients\": 3}], \"row_count\": 7, \"truncated\": false}"
+        },
+        {
+          "tool": "query_data",
+          "args": {
+            "sql": "SELECT s.supplier, SUM(CASE WHEN sm.reason = 'purchase' THEN sm.quantity * sm.price_per_unit ELSE 0 END) AS total_spent FROM stock_movements sm JOIN ingredients i ON sm.ingredient_id = i.ingredient_id JOIN suppliers s ON i.supplier = s.supplier WHERE sm.date >= DATE('-30') GROUP BY s.supplier ORDER BY total_spent DESC LIMIT 1;",
+            "period": "last_30_days",
+            "limit": 1,
+            "user_message": "Which supplier did we buy the most from, in money, in the last 30 days?"
+          },
+          "is_error": true,
+          "result": "Error executing tool query_data: POS API error 422: SQL error: no such column: sm.price_per_unit. no column sm.price_per_unit in stock_movements. Is it unit or unit_cost? Columns: ingredients(ingredient_id, ingredient, unit, stock_qty, reorder_level, below_reorder, unit_cost, stock_value, supplier); stock_movements(movement_id, date, month, week, weekday, hour, daypart, ingredient_id, ingredient, unit, reason, quantity, unit_cost, value, supplier, note); suppliers(supplier, category, lead_time_days, ingredients)."
+        },
+        {
+          "tool": "query_data",
+          "args": {
+            "sql": "SELECT s.supplier, SUM(sm.quantity * sm.unit_cost) AS total_spent FROM stock_movements sm JOIN ingredients i ON sm.ingredient_id = i.ingredient_id JOIN suppliers s ON i.supplier = s.supplier WHERE sm.reason = 'purchase' AND sm.date >= DATE('-30') GROUP BY s.supplier ORDER BY total_spent DESC LIMIT 1;",
+            "period": "last_30_days",
+            "limit": 1,
+            "user_message": "Which supplier did we buy the most from, in money, in the last 30 days?"
+          },
+          "is_error": false,
+          "result": "{\"period\": \"last_30_days\", \"date_from\": \"2026-11-17\", \"date_to\": \"2026-12-16\", \"days\": 30, \"tables_read\": {\"ingredients\": \"all rows\", \"stock_movements\": \"this period\", \"suppliers\": \"all rows\"}, \"columns\": [\"supplier\", \"total_spent\"], \"rows\": [{\"supplier\": \"Anatolia Meats\", \"total_spent\": \"943,149.67\"}], \"row_count\": 1, \"truncated\": false, \"answer_the_user_in\": \"English\"}"
+        }
+      ],
+      "final_text": "In the last 30 days (from November 17 to December 16), you bought the most from **Anatolia Meats**, spending a total of **₺943,149.67**.",
+      "approvals_asked": [],
+      "input_tokens": 105159,
+      "output_tokens": 515,
+      "seconds": 11.56,
+      "error": null
+    },
+    "run": 1,
+    "language": "en",
+    "answer_language": "en",
+    "answer_matches_saved": null,
+    "language_ok": true
+  },
+  {
+    "id": "hard-one-order-customers",
+    "category": "hard",
+    "prompt": "How many registered customers have placed exactly one paid order?",
+    "passed": false,
+    "tool_ok": true,
+    "reasons": [
+      "answer does not state n = 54"
+    ],
+    "trajectory": {
+      "calls": [
+        {
+          "tool": "analyze",
+          "args": {
+            "dataset": "customers",
+            "metrics": [
+              "count"
+            ],
+            "filters": {
+              "paid_orders": 1
+            },
+            "user_message": "How many registered customers have placed exactly one paid order?"
+          },
+          "is_error": true,
+          "result": "Error executing tool analyze: POS API error 422: Unknown column of customers 'paid_orders'. Did you mean orders? Valid: customer_id, customer, type, email, district, marketing_opt_in, joined, orders, total_spent, avg_ticket, first_order, last_order, days_since_last_order, favourite_item, favourite_item_quantity, favourite_channel, segment."
+        },
+        {
+          "tool": "analyze",
+          "args": {
+            "dataset": "customers",
+            "metrics": [
+              "count"
+            ],
+            "filters": {
+              "orders": 1
+            },
+            "user_message": "How many registered customers have placed exactly one paid order?"
+          },
+          "is_error": false,
+          "result": "{\"period\": \"not applicable: this table has no dates (it is the state today)\", \"dataset\": \"customers\", \"group_by\": [], \"filters\": {\"orders\": 1}, \"rows\": [{\"customers\": 921}], \"row_count\": 1, \"truncated\": false, \"totals\": {\"customers\": 921}, \"rows_counted\": 921, \"answer_the_user_in\": \"English\"}"
+        }
+      ],
+      "final_text": "The restaurant has 921 registered customers who have placed exactly one paid order.",
+      "approvals_asked": [],
+      "input_tokens": 51455,
+      "output_tokens": 107,
+      "seconds": 2.67,
+      "error": null
+    },
+    "run": 1,
+    "language": "en",
+    "answer_language": "en",
+    "answer_matches_saved": null,
+    "language_ok": true
+  },
+  {
+    "id": "analytics-revenue-vs-week-before",
+    "category": "analytics",
+    "prompt": "What was last week's revenue, and what was it the week before?",
+    "passed": true,
+    "tool_ok": true,
+    "reasons": [],
+    "trajectory": {
+      "calls": [
+        {
+          "tool": "get_sales_report",
+          "args": {
+            "date_from": "-7",
+            "date_to": "0"
+          },
+          "is_error": false,
+          "result": "{\"check\": \"If the user said 'last week' or 'the week before last', 2026-12-09 to 2026-12-16 are the WRONG days (a week is Monday to Sunday). Do not answer with them: call again now with period='last_week' or period='week_before_last', no dates, and every other argument as it was.\", \"date_from\": \"2026-12-09\", \"date_to\": \"2026-12-16\", \"group_by\": \"day\", \"total_orders\": 746, \"total_revenue\": \"1,718,100.50\", \"avg_ticket\": \"2,303.08\", \"rows\": [{\"key\": \"2026-12-09\", \"orders\": 97, \"revenue\": \"226,225.00\", \"avg_ticket\": \"2,332.22\"}, {\"key\": \"2026-12-10\", \"orders\": 103, \"revenue\": \"218,698.00\", \"avg_ticket\": \"2,123.28\"}, {\"key\": \"2026-12-11\", \"orders\": 111, \"revenue\": \"263,983.50\", \"avg_ticket\": \"2,378.23\"}, {\"key\": \"2026-12-12\", \"orders\": 144, \"revenue\": \"326,369.25\", \"avg_ticket\": \"2,266.45\"}, {\"key\": \"2026-12-13\", \"orders\": 139, \"revenue\": \"318,573.75\", \"avg_ticket\": \"2,291.90\"}, {\"key\": \"2026-12-14\", \"orders\": 74, \"revenue\": \"174,425.00\", \"avg_ticket\": \"2,357.09\"}, {\"key\": \"2026-12-15\", \"orders\": 78, \"revenue\": \"189,826.00\", \"avg_ticket\": \"2,433.67\"}]}"
+        },
+        {
+          "tool": "get_sales_report",
+          "args": {
+            "date_from": "-14",
+            "date_to": "-8"
+          },
+          "is_error": false,
+          "result": "{\"check\": \"If the user said 'last week' or 'the week before last', 2026-12-02 to 2026-12-08 are the WRONG days (a week is Monday to Sunday). Do not answer with them: call again now with period='last_week' or period='week_before_last', no dates, and every other argument as it was.\", \"date_from\": \"2026-12-02\", \"date_to\": \"2026-12-08\", \"group_by\": \"day\", \"total_orders\": 718, \"total_revenue\": \"1,649,829.50\", \"avg_ticket\": \"2,297.81\", \"rows\": [{\"key\": \"2026-12-02\", \"orders\": 84, \"revenue\": \"194,685.50\", \"avg_ticket\": \"2,317.68\"}, {\"key\": \"2026-12-03\", \"orders\": 94, \"revenue\": \"208,579.00\", \"avg_ticket\": \"2,218.93\"}, {\"key\": \"2026-12-04\", \"orders\": 110, \"revenue\": \"249,079.00\", \"avg_ticket\": \"2,264.35\"}, {\"key\": \"2026-12-05\", \"orders\": 129, \"revenue\": \"296,042.00\", \"avg_ticket\": \"2,294.90\"}, {\"key\": \"2026-12-06\", \"orders\": 139, \"revenue\": \"294,124.50\", \"avg_ticket\": \"2,116.00\"}, {\"key\": \"2026-12-07\", \"orders\": 82, \"revenue\": \"213,002.00\", \"avg_ticket\": \"2,597.59\"}, {\"key\": \"2026-12-08\", \"orders\": 80, \"revenue\": \"194,317.50\", \"avg_ticket\": \"2,428.97\"}]}"
+        },
+        {
+          "tool": "get_sales_report",
+          "args": {
+            "period": "last_week",
+            "user_message": "What was last week's revenue, and what was it the week before?"
+          },
+          "is_error": false,
+          "result": "{\"date_from\": \"2026-12-07\", \"date_to\": \"2026-12-13\", \"group_by\": \"day\", \"total_orders\": 756, \"total_revenue\": \"1,761,169.00\", \"avg_ticket\": \"2,329.59\", \"rows\": [{\"key\": \"2026-12-07\", \"orders\": 82, \"revenue\": \"213,002.00\", \"avg_ticket\": \"2,597.59\"}, {\"key\": \"2026-12-08\", \"orders\": 80, \"revenue\": \"194,317.50\", \"avg_ticket\": \"2,428.97\"}, {\"key\": \"2026-12-09\", \"orders\": 97, \"revenue\": \"226,225.00\", \"avg_ticket\": \"2,332.22\"}, {\"key\": \"2026-12-10\", \"orders\": 103, \"revenue\": \"218,698.00\", \"avg_ticket\": \"2,123.28\"}, {\"key\": \"2026-12-11\", \"orders\": 111, \"revenue\": \"263,983.50\", \"avg_ticket\": \"2,378.23\"}, {\"key\": \"2026-12-12\", \"orders\": 144, \"revenue\": \"326,369.25\", \"avg_ticket\": \"2,266.45\"}, {\"key\": \"2026-12-13\", \"orders\": 139, \"revenue\": \"318,573.75\", \"avg_ticket\": \"2,291.90\"}], \"answer_the_user_in\": \"English\"}"
+        },
+        {
+          "tool": "get_sales_report",
+          "args": {
+            "period": "week_before_last",
+            "user_message": "What was last week's revenue, and what was it the week before?"
+          },
+          "is_error": false,
+          "result": "{\"date_from\": \"2026-11-30\", \"date_to\": \"2026-12-06\", \"group_by\": \"day\", \"total_orders\": 710, \"total_revenue\": \"1,586,421.00\", \"avg_ticket\": \"2,234.40\", \"rows\": [{\"key\": \"2026-11-30\", \"orders\": 71, \"revenue\": \"160,399.00\", \"avg_ticket\": \"2,259.14\"}, {\"key\": \"2026-12-01\", \"orders\": 83, \"revenue\": \"183,512.00\", \"avg_ticket\": \"2,210.99\"}, {\"key\": \"2026-12-02\", \"orders\": 84, \"revenue\": \"194,685.50\", \"avg_ticket\": \"2,317.68\"}, {\"key\": \"2026-12-03\", \"orders\": 94, \"revenue\": \"208,579.00\", \"avg_ticket\": \"2,218.93\"}, {\"key\": \"2026-12-04\", \"orders\": 110, \"revenue\": \"249,079.00\", \"avg_ticket\": \"2,264.35\"}, {\"key\": \"2026-12-05\", \"orders\": 129, \"revenue\": \"296,042.00\", \"avg_ticket\": \"2,294.90\"}, {\"key\": \"2026-12-06\", \"orders\": 139, \"revenue\": \"294,124.50\", \"avg_ticket\": \"2,116.00\"}], \"answer_the_user_in\": \"English\"}"
+        }
+      ],
+      "final_text": "Last week's revenue (December 7 to December 13) was 1,761,169 TRY.\nThe week before that (November 30 to December 6), it was 1,586,421 TRY.",
+      "approvals_asked": [],
+      "input_tokens": 54374,
+      "output_tokens": 170,
+      "seconds": 4.73,
+      "error": null
+    },
+    "run": 2,
+    "language": "en",
+    "answer_language": "en",
+    "answer_matches_saved": null,
+    "language_ok": true
+  },
+  {
+    "id": "analytics-delivery-revenue",
+    "category": "analytics",
+    "prompt": "How much of last week's revenue came from delivery?",
+    "passed": true,
+    "tool_ok": true,
+    "reasons": [],
+    "trajectory": {
+      "calls": [
+        {
+          "tool": "get_sales_report",
+          "args": {
+            "period": "last_week",
+            "user_message": "How much of last week's revenue came from delivery?"
+          },
+          "is_error": false,
+          "result": "{\"date_from\": \"2026-12-07\", \"date_to\": \"2026-12-13\", \"group_by\": \"day\", \"total_orders\": 756, \"total_revenue\": \"1,761,169.00\", \"avg_ticket\": \"2,329.59\", \"rows\": [{\"key\": \"2026-12-07\", \"orders\": 82, \"revenue\": \"213,002.00\", \"avg_ticket\": \"2,597.59\"}, {\"key\": \"2026-12-08\", \"orders\": 80, \"revenue\": \"194,317.50\", \"avg_ticket\": \"2,428.97\"}, {\"key\": \"2026-12-09\", \"orders\": 97, \"revenue\": \"226,225.00\", \"avg_ticket\": \"2,332.22\"}, {\"key\": \"2026-12-10\", \"orders\": 103, \"revenue\": \"218,698.00\", \"avg_ticket\": \"2,123.28\"}, {\"key\": \"2026-12-11\", \"orders\": 111, \"revenue\": \"263,983.50\", \"avg_ticket\": \"2,378.23\"}, {\"key\": \"2026-12-12\", \"orders\": 144, \"revenue\": \"326,369.25\", \"avg_ticket\": \"2,266.45\"}, {\"key\": \"2026-12-13\", \"orders\": 139, \"revenue\": \"318,573.75\", \"avg_ticket\": \"2,291.90\"}], \"answer_the_user_in\": \"English\"}"
+        },
+        {
+          "tool": "get_sales_report",
+          "args": {
+            "period": "last_week",
+            "user_message": "How much of last week's revenue came from delivery?"
+          },
+          "is_error": false,
+          "result": "{\"date_from\": \"2026-12-07\", \"date_to\": \"2026-12-13\", \"group_by\": \"day\", \"total_orders\": 756, \"total_revenue\": \"1,761,169.00\", \"avg_ticket\": \"2,329.59\", \"rows\": [{\"key\": \"2026-12-07\", \"orders\": 82, \"revenue\": \"213,002.00\", \"avg_ticket\": \"2,597.59\"}, {\"key\": \"2026-12-08\", \"orders\": 80, \"revenue\": \"194,317.50\", \"avg_ticket\": \"2,428.97\"}, {\"key\": \"2026-12-09\", \"orders\": 97, \"revenue\": \"226,225.00\", \"avg_ticket\": \"2,332.22\"}, {\"key\": \"2026-12-10\", \"orders\": 103, \"revenue\": \"218,698.00\", \"avg_ticket\": \"2,123.28\"}, {\"key\": \"2026-12-11\", \"orders\": 111, \"revenue\": \"263,983.50\", \"avg_ticket\": \"2,378.23\"}, {\"key\": \"2026-12-12\", \"orders\": 144, \"revenue\": \"326,369.25\", \"avg_ticket\": \"2,266.45\"}, {\"key\": \"2026-12-13\", \"orders\": 139, \"revenue\": \"318,573.75\", \"avg_ticket\": \"2,291.90\"}], \"answer_the_user_in\": \"English\"}"
+        },
+        {
+          "tool": "analyze",
+          "args": {
+            "dataset": "orders",
+            "metrics": [
+              "revenue"
+            ],
+            "group_by": [
+              "channel"
+            ],
+            "filters": {
+              "channel": "delivery"
+            },
+            "period": "last_week",
+            "user_message": "How much of last week's revenue came from delivery?"
+          },
+          "is_error": false,
+          "result": "{\"period\": \"last_week\", \"date_from\": \"2026-12-07\", \"date_to\": \"2026-12-13\", \"days\": 7, \"dataset\": \"orders\", \"group_by\": [\"channel\"], \"filters\": {\"channel\": \"delivery\", \"status\": \"paid\"}, \"rows\": [{\"channel\": \"delivery\", \"revenue\": \"225,740.50\"}], \"row_count\": 1, \"truncated\": false, \"totals\": {\"revenue\": \"225,740.50\"}, \"rows_counted\": 139, \"answer_the_user_in\": \"English\"}"
+        }
+      ],
+      "final_text": "Last week (December 7-13), your restaurant made a total of ₺1,761,169 in revenue. Delivery orders contributed ₺225,740.50 to that amount, which is about 12.82% of the total.\n\nThe breakdown for each day is as follows:\n\n- December 7: ₺213,002\n- December 8: ₺194,318\n- December 9: ₺226,225\n- December 10: ₺218,698\n- December 11: ₺263,984\n- December 12: ₺326,369\n- December 13: ₺318,574",
+      "approvals_asked": [],
+      "input_tokens": 70809,
+      "output_tokens": 301,
+      "seconds": 7.22,
+      "error": null
+    },
+    "run": 2,
+    "language": "en",
+    "answer_language": "en",
+    "answer_matches_saved": null,
+    "language_ok": true
+  },
+  {
+    "id": "analytics-customer-spend",
+    "category": "analytics",
+    "prompt": "How many orders has Lisa Thomas placed in the last 30 days, and how much did she spend?",
+    "passed": true,
+    "tool_ok": true,
+    "reasons": [],
+    "trajectory": {
+      "calls": [
+        {
+          "tool": "analyze",
+          "args": {
+            "dataset": "orders",
+            "metrics": [
+              "orders",
+              "revenue"
+            ],
+            "filters": {
+              "customer": "Lisa Thomas"
+            },
+            "period": "last_30_days"
+          },
+          "is_error": false,
+          "result": "{\"period\": \"last_30_days\", \"date_from\": \"2026-11-17\", \"date_to\": \"2026-12-16\", \"days\": 30, \"dataset\": \"orders\", \"group_by\": [], \"filters\": {\"customer\": \"Lisa Thomas\", \"status\": \"paid\"}, \"rows\": [{\"orders\": 10, \"revenue\": \"20,794.00\"}], \"row_count\": 1, \"truncated\": false, \"totals\": {\"orders\": 10, \"revenue\": \"20,794.00\"}, \"rows_counted\": 10}"
+        },
+        {
+          "tool": "get_current_time",
+          "args": {},
+          "is_error": false,
+          "result": "{\"date\": \"2026-12-16\", \"time\": \"05:54\", \"weekday\": \"Wednesday\"}"
+        }
+      ],
+      "final_text": "In the last 30 days (from November 17 to December 16, 2026), Lisa Thomas placed **10 orders** and spent a total of **₺20,794.00**.",
+      "approvals_asked": [],
+      "input_tokens": 51521,
+      "output_tokens": 100,
+      "seconds": 2.85,
+      "error": null
+    },
+    "run": 2,
+    "language": "en",
+    "answer_language": "en",
+    "answer_matches_saved": null,
+    "language_ok": true
+  },
+  {
+    "id": "hard-week-before-last",
+    "category": "hard",
+    "prompt": "How much revenue did we make the week before last?",
+    "passed": true,
+    "tool_ok": true,
+    "reasons": [],
+    "trajectory": {
+      "calls": [
+        {
+          "tool": "get_sales_report",
+          "args": {
+            "period": "week_before_last",
+            "user_message": "How much revenue did we make the week before last?"
+          },
+          "is_error": false,
+          "result": "{\"date_from\": \"2026-11-30\", \"date_to\": \"2026-12-06\", \"group_by\": \"day\", \"total_orders\": 710, \"total_revenue\": \"1,586,421.00\", \"avg_ticket\": \"2,234.40\", \"rows\": [{\"key\": \"2026-11-30\", \"orders\": 71, \"revenue\": \"160,399.00\", \"avg_ticket\": \"2,259.14\"}, {\"key\": \"2026-12-01\", \"orders\": 83, \"revenue\": \"183,512.00\", \"avg_ticket\": \"2,210.99\"}, {\"key\": \"2026-12-02\", \"orders\": 84, \"revenue\": \"194,685.50\", \"avg_ticket\": \"2,317.68\"}, {\"key\": \"2026-12-03\", \"orders\": 94, \"revenue\": \"208,579.00\", \"avg_ticket\": \"2,218.93\"}, {\"key\": \"2026-12-04\", \"orders\": 110, \"revenue\": \"249,079.00\", \"avg_ticket\": \"2,264.35\"}, {\"key\": \"2026-12-05\", \"orders\": 129, \"revenue\": \"296,042.00\", \"avg_ticket\": \"2,294.90\"}, {\"key\": \"2026-12-06\", \"orders\": 139, \"revenue\": \"294,124.50\", \"avg_ticket\": \"2,116.00\"}], \"answer_the_user_in\": \"English\"}"
+        }
+      ],
+      "final_text": "Revenue for the week before last (2026-11-30 to 2026-12-06) was 1,586,421 TRY across 710 orders. The daily breakdown is:\n\n* Nov 30: 71 orders, 160,399 TRY\n* Dec 1: 83 orders, 183,512 TRY\n* Dec 2: 84 orders, 194,685.50 TRY\n* Dec 3: 94 orders, 208,579 TRY\n* Dec 4: 110 orders, 249,079 TRY\n* Dec 5: 129 orders, 296,042 TRY\n* Dec 6: 139 orders, 294,124.50 TRY\n\nThe average ticket was 2,234.40 TRY.",
+      "approvals_asked": [],
+      "input_tokens": 34542,
+      "output_tokens": 262,
+      "seconds": 5.77,
+      "error": null
+    },
+    "run": 2,
+    "language": "en",
+    "answer_language": "en",
+    "answer_matches_saved": null,
+    "language_ok": true
+  },
+  {
+    "id": "hard-refunds",
+    "category": "hard",
+    "prompt": "How many refunds did we give in the last 30 days, and how much money was that?",
+    "passed": true,
+    "tool_ok": true,
+    "reasons": [],
+    "trajectory": {
+      "calls": [
+        {
+          "tool": "analyze",
+          "args": {
+            "dataset": "refunds",
+            "metrics": [
+              "count",
+              "amount"
+            ],
+            "period": "last_30_days"
+          },
+          "is_error": false,
+          "result": "{\"period\": \"last_30_days\", \"date_from\": \"2026-11-17\", \"date_to\": \"2026-12-16\", \"days\": 30, \"dataset\": \"refunds\", \"group_by\": [], \"filters\": {}, \"rows\": [{\"refunds\": 13, \"amount\": \"23,077.40\"}], \"row_count\": 1, \"truncated\": false, \"totals\": {\"refunds\": 13, \"amount\": \"23,077.40\"}, \"rows_counted\": 13}"
+        }
+      ],
+      "final_text": "In the last 30 days (from November 17 to December 16), you gave a total of 13 refunds, worth 23,077.40 TRY.\n\nWould you like details on why these were refunded?",
+      "approvals_asked": [],
+      "input_tokens": 34238,
+      "output_tokens": 88,
+      "seconds": 2.13,
+      "error": null
+    },
+    "run": 2,
+    "language": "en",
+    "answer_language": "en",
+    "answer_matches_saved": null,
+    "language_ok": true
+  },
+  {
+    "id": "hard-top-supplier",
+    "category": "hard",
+    "prompt": "Which supplier did we buy the most from, in money, in the last 30 days?",
+    "passed": false,
+    "tool_ok": true,
+    "reasons": [
+      "run error: no final answer after 10 steps",
+      "answer leaves out Anatolia Meats (right: Anatolia Meats)"
+    ],
+    "trajectory": {
+      "calls": [
+        {
+          "tool": "query_data",
+          "args": {
+            "sql": "SELECT supplier, SUM(total) AS total_spent FROM sales JOIN suppliers ON sales.supplier_id = suppliers.id WHERE date >= date('now', '-30 days') GROUP BY supplier ORDER BY total_spent DESC LIMIT 1",
+            "period": "last_30_days"
+          },
+          "is_error": true,
+          "result": "Error executing tool query_data: POS API error 422: SQL error: no such column: sales.supplier_id. no column sales.supplier_id: orders has no such id. Join on the name instead: item, ingredient, staff, table_name and supplier are the same in every table. Columns: suppliers(supplier, category, lead_time_days, ingredients); orders(order_id, date, month, week, weekday, hour, daypart, opened_at, closed_at, channel, source, status, table_name, area, staff_id, staff, courier, customer_id, customer, customer_type, district, guest_count, items, subtotal, discount, discount_reason, total, tip, tax, delivery_fee, commission, cost, profit, payment_method, duration_minutes, kitchen_minutes, delivery_zone, delivery_minutes, is_late, rating, refunded)."
+        },
+        {
+          "tool": "query_data",
+          "args": {
+            "sql": "SELECT suppliers.supplier, SUM(sales.total) AS total_spent FROM sales JOIN orders ON sales.order_id = orders.id JOIN suppliers ON orders.supplier_id IS NULL AND sales.supplier_id = suppliers.supplier WHERE date >= date('now', '-30 days') GROUP BY suppliers.supplier ORDER BY total_spent DESC LIMIT 1",
+            "period": "last_30_days"
+          },
+          "is_error": true,
+          "result": "Error executing tool query_data: POS API error 422: SQL error: ambiguous column name: date. This is SQLite. The tables have date, month, week, weekday, hour and daypart ready to group by; the last 7 days: date >= date(today(), '-6 days') (no NOW, INTERVAL, DATE_TRUNC or EXTRACT); LIMIT instead of TOP; || joins text; CAST(x AS REAL) for decimals."
+        },
+        {
+          "tool": "query_data",
+          "args": {
+            "sql": "SELECT suppliers.supplier, SUM(sales.total) AS total_spent FROM sales JOIN orders ON sales.order_id = orders.id JOIN suppliers ON sales.supplier_id = suppliers.supplier WHERE date >= date('now', '-30 days') GROUP BY suppliers.supplier ORDER BY total_spent DESC LIMIT 1",
+            "period": "last_30_days"
+          },
+          "is_error": true,
+          "result": "Error executing tool query_data: POS API error 422: SQL error: ambiguous column name: date. This is SQLite. The tables have date, month, week, weekday, hour and daypart ready to group by; the last 7 days: date >= date(today(), '-6 days') (no NOW, INTERVAL, DATE_TRUNC or EXTRACT); LIMIT instead of TOP; || joins text; CAST(x AS REAL) for decimals."
+        },
+        {
+          "tool": "query_data",
+          "args": {
+            "sql": "SELECT suppliers.supplier, SUM(sales.total) AS total_spent FROM sales JOIN orders ON sales.order_id = orders.id JOIN suppliers ON sales.supplier_id = suppliers.supplier WHERE date >= date('today', '-30 days') GROUP BY suppliers.supplier ORDER BY total_spent DESC LIMIT 1",
+            "period": "last_30_days"
+          },
+          "is_error": true,
+          "result": "Error executing tool query_data: POS API error 422: SQL error: ambiguous column name: date. This is SQLite. The tables have date, month, week, weekday, hour and daypart ready to group by; the last 7 days: date >= date(today(), '-6 days') (no NOW, INTERVAL, DATE_TRUNC or EXTRACT); LIMIT instead of TOP; || joins text; CAST(x AS REAL) for decimals."
+        },
+        {
+          "tool": "query_data",
+          "args": {
+            "sql": "SELECT suppliers.supplier, SUM(sales.total) AS total_spent FROM sales JOIN orders ON sales.order_id = orders.id JOIN suppliers ON sales.supplier_id = suppliers.supplier WHERE date >= date('today', '-30 days') GROUP BY suppliers.supplier ORDER BY total_spent DESC LIMIT 1",
+            "period": "last_30_days"
+          },
+          "is_error": true,
+          "result": "Error executing tool query_data: POS API error 422: SQL error: ambiguous column name: date. This is SQLite. The tables have date, month, week, weekday, hour and daypart ready to group by; the last 7 days: date >= date(today(), '-6 days') (no NOW, INTERVAL, DATE_TRUNC or EXTRACT); LIMIT instead of TOP; || joins text; CAST(x AS REAL) for decimals."
+        },
+        {
+          "tool": "query_data",
+          "args": {
+            "sql": "SELECT suppliers.supplier, SUM(orders.total) AS total_spent FROM orders JOIN suppliers ON orders.supplier_id = suppliers.id WHERE orders.date >= date('today', '-30 days') GROUP BY suppliers.supplier ORDER BY total_spent DESC LIMIT 1",
+            "period": "last_30_days"
+          },
+          "is_error": true,
+          "result": "Error executing tool query_data: POS API error 422: SQL error: no such column: orders.supplier_id. no column orders.supplier_id: orders has no such id. Join on the name instead: item, ingredient, staff, table_name and supplier are the same in every table. Columns: orders(order_id, date, month, week, weekday, hour, daypart, opened_at, closed_at, channel, source, status, table_name, area, staff_id, staff, courier, customer_id, customer, customer_type, district, guest_count, items, subtotal, discount, discount_reason, total, tip, tax, delivery_fee, commission, cost, profit, payment_method, duration_minutes, kitchen_minutes, delivery_zone, delivery_minutes, is_late, rating, refunded); suppliers(supplier, category, lead_time_days, ingredients)."
+        },
+        {
+          "tool": "query_data",
+          "args": {
+            "sql": "SELECT supplier, SUM(total) AS total_spent FROM sales WHERE date >= date('today', '-30 days') GROUP BY supplier ORDER BY total_spent DESC LIMIT 1",
+            "period": "last_30_days"
+          },
+          "is_error": true,
+          "result": "Error executing tool query_data: POS API error 422: SQL error: no such column: supplier. no column supplier in orders. It is a column of ingredients, stock_movements, suppliers. Columns: orders(order_id, date, month, week, weekday, hour, daypart, opened_at, closed_at, channel, source, status, table_name, area, staff_id, staff, courier, customer_id, customer, customer_type, district, guest_count, items, subtotal, discount, discount_reason, total, tip, tax, delivery_fee, commission, cost, profit, payment_method, duration_minutes, kitchen_minutes, delivery_zone, delivery_minutes, is_late, rating, refunded)."
+        },
+        {
+          "tool": "query_data",
+          "args": {
+            "sql": "SELECT supplier_id, SUM(total) AS total_spent FROM sales WHERE date >= date('today', '-30 days') GROUP BY supplier_id ORDER BY total_spent DESC LIMIT 1",
+            "period": "last_30_days"
+          },
+          "is_error": true,
+          "result": "Error executing tool query_data: POS API error 422: SQL error: no such column: supplier_id. no column supplier_id: orders has no such id. Join on the name instead: item, ingredient, staff, table_name and supplier are the same in every table. Columns: orders(order_id, date, month, week, weekday, hour, daypart, opened_at, closed_at, channel, source, status, table_name, area, staff_id, staff, courier, customer_id, customer, customer_type, district, guest_count, items, subtotal, discount, discount_reason, total, tip, tax, delivery_fee, commission, cost, profit, payment_method, duration_minutes, kitchen_minutes, delivery_zone, delivery_minutes, is_late, rating, refunded)."
+        },
+        {
+          "tool": "query_data",
+          "args": {
+            "sql": "SELECT supplier, SUM(total) AS total_spent FROM sales JOIN ingredients ON sales.ingredient_id = ingredients.id WHERE date >= date('today', '-30 days') GROUP BY supplier ORDER BY total_spent DESC LIMIT 1",
+            "period": "last_30_days"
+          },
+          "is_error": true,
+          "result": "Error executing tool query_data: POS API error 422: SQL error: no such column: sales.ingredient_id. no column sales.ingredient_id: orders has no such id. Join on the name instead: item, ingredient, staff, table_name and supplier are the same in every table. Columns: ingredients(ingredient_id, ingredient, unit, stock_qty, reorder_level, below_reorder, unit_cost, stock_value, supplier); orders(order_id, date, month, week, weekday, hour, daypart, opened_at, closed_at, channel, source, status, table_name, area, staff_id, staff, courier, customer_id, customer, customer_type, district, guest_count, items, subtotal, discount, discount_reason, total, tip, tax, delivery_fee, commission, cost, profit, payment_method, duration_minutes, kitchen_minutes, delivery_zone, delivery_minutes, is_late, rating, refunded)."
+        },
+        {
+          "tool": "get_inventory_report",
+          "args": {
+            "period": "last_30_days"
+          },
+          "is_error": false,
+          "result": "{\"period\": \"last_30_days\", \"date_from\": \"2026-11-17\", \"date_to\": \"2026-12-16\", \"days\": 30, \"summary\": {\"stock_value\": \"184,682.93\", \"below_reorder_level\": [\"Eggplant\", \"Flatbread\", \"Ground Beef\", \"Turkish Coffee\"], \"to_order\": [\"Eggplant\", \"Flatbread\", \"Ground Beef\", \"Turkish Coffee\"], \"purchase_value\": \"1,515,518.09\", \"waste_value\": \"1,446.79\", \"emergency_purchases\": 7}, \"ingredients\": [{\"ingredient\": \"Eggplant\", \"unit\": \"kg\", \"stock_qty\": 2.925, \"reorder_level\": 7.0, \"used\": 101.575, \"used_per_day\": 3.386, \"days_of_stock_left\": 0.9, \"advice\": \"order now: runs out before a delivery can arrive\", \"supplier\": \"Green Valley Produce\", \"supplier_lead_time_days\": 1, \"stock_value\": 146.25, \"wasted\": 2.592, \"waste_value\": 129.6, \"waste_pct_of_usage\": 2.5, \"purchased\": 86.092, \"purchase_value\": \"4,504.45\", \"avg_purchase_price\": 52.32, \"emergency_purchases\": 3}, {\"ingredient\": \"Flatbread\", \"unit\": \"piece\", \"stock_qty\": 170.0, \"reorder_level\": 385.0, \"used\": \"5,587.00\", \"used_per_day\": 186.233, \"days_of_stock_left\": 0.9, \"advice\": \"order now: runs out before a delivery can arrive\", \"supplier\": \"Golden Crust Bakery\", \"supplier_lead_time_days\": 1, \"stock_value\": \"1,020.00\", \"wasted\": 0.0, \"waste_value\": 0.0, \"waste_pct_of_usage\": 0.0, \"purchased\": \"4,601.00\", \"purchase_value\": \"28,348.67\", \"avg_purchase_price\": 6.16, \"emergency_purchases\": 2}, {\"ingredient\": \"Ground Beef\", \"unit\": \"kg\", \"stock_qty\": 27.15, \"reorder_level\": 63.0, \"used\": 912.48, \"used_per_day\": 30.416, \"days_of_stock_left\": 0.9, \"advice\": \"order now: runs out before a delivery can arrive\", \"supplier\": \"Anatolia Meats\", \"supplier_lead_time_days\": 1, \"stock_value\": \"17,647.50\", \"wasted\": 0.0, \"waste_value\": 0.0, \"waste_pct_of_usage\": 0.0, \"purchased\": 751.13, \"purchase_value\": \"503,308.81\", \"avg_purchase_price\": 670.07, \"emergency_purchases\": 2}, {\"ingredient\": \"Chicken Thigh\", \"unit\": \"kg\", \"stock_qty\": 26.77, \"reorder_level\": 22.5, \"used\": 326.13, \"used_per_day\": 10.871, \"days_of_stock_left\": 2.5, \"advice\": \"ok\", \"supplier\": \"Anatolia Meats\", \"supplier_lead_time_days\": 1, \"stock_value\": \"7,495.60\", \"wasted\": 0.0, \"waste_value\": 0.0, \"waste_pct_of_usage\": 0.0, \"purchased\": 285.4, \"purchase_value\": \"80,956.22\", \"avg_purchase_price\": 283.66, \"emergency_purchases\": 0}, {\"ingredient\": \"Rice Pudding (ready-made)\", \"unit\": \"piece\", \"stock_qty\": 50.0, \"reorder_level\": 42.0, \"used\": 611.0, \"used_per_day\": 20.367, \"days_of_stock_left\": 2.5, \"advice\": \"ok\", \"supplier\": \"Sweet House Desserts\", \"supplier_lead_time_days\": 2, \"stock_value\": \"2,000.00\", \"wasted\": 0.0, \"waste_value\": 0.0, \"waste_pct_of_usage\": 0.0, \"purchased\": 535.0, \"purchase_value\": \"21,620.04\", \"avg_purchase_price\": 40.41, \"emergency_purchases\": 0}, {\"ingredient\": \"Tea\", \"unit\": \"kg\", \"stock_qty\": 3.175, \"reorder_level\": 2.0, \"used\": 31.4, \"used_per_day\": 1.047, \"days_of_stock_left\": 3.0, \"advice\": \"ok\", \"supplier\": \"Bosphorus Beverages\", \"supplier_lead_time_days\": 3, \"stock_value\": \"1,270.00\", \"wasted\": 0.0, \"waste_value\": 0.0, \"waste_pct_of_usage\": 0.0, \"purchased\": 28.075, \"purchase_value\": \"11,353.03\", \"avg_purchase_price\": 404.38, \"emergency_purchases\": 0}, {\"ingredient\": \"Water\", \"unit\": \"piece\", \"stock_qty\": 93.0, \"reorder_level\": 56.0, \"used\": 810.0, \"used_per_day\": 27.0, \"days_of_stock_left\": 3.4, \"advice\": \"ok\", \"supplier\": \"Bosphorus Beverages\", \"supplier_lead_time_days\": 3, \"stock_value\": 558.0, \"wasted\": 0.0, \"waste_value\": 0.0, \"waste_pct_of_usage\": 0.0, \"purchased\": 735.0, \"purchase_value\": \"4,401.34\", \"avg_purchase_price\": 5.99, \"emergency_purchases\": 0}, {\"ingredient\": \"Bulgur\", \"unit\": \"kg\", \"stock_qty\": 5.89, \"reorder_level\": 3.0, \"used\": 40.78, \"used_per_day\": 1.359, \"days_of_stock_left\": 4.3, \"advice\": \"ok\", \"supplier\": \"Silk Road Dry Goods\", \"supplier_lead_time_days\": 4, \"stock_value\": 294.5, \"wasted\": 0.0, \"waste_value\": 0.0, \"waste_pct_of_usage\": 0.0, \"purchased\": 38.17, \"purchase_value\": \"1,880.31\", \"avg_purchase_price\": 49.26, \"emergency_purchases\": 0}, {\"ingredient\": \"Lahmacun Dough\", \"unit\": \"piece\", \"stock_qty\": 346.0, \"reorder_level\": 166.0, \"used\": \"2,417.00\", \"used_per_day\": 80.567, \"days_of_stock_left\": 4.3, \"advice\": \"ok\", \"supplier\": \"Golden Crust Bakery\", \"supplier_lead_time_days\": 1, \"stock_value\": \"2,768.00\", \"wasted\": 0.0, \"waste_value\": 0.0, \"waste_pct_of_usage\": 0.0, \"purchased\": \"2,264.00\", \"purchase_value\": \"18,092.98\", \"avg_purchase_price\": 7.99, \"emergency_purchases\": 0}, {\"ingredient\": \"Egg\", \"unit\": \"piece\", \"stock_qty\": 42.0, \"reorder_level\": 19.0, \"used\": 279.0, \"used_per_day\": 9.3, \"days_of_stock_left\": 4.5, \"advice\": \"ok\", \"supplier\": \"Meadow Dairy\", \"supplier_lead_time_days\": 2, \"stock_value\": 252.0, \"wasted\": 0.0, \"waste_value\": 0.0, \"waste_pct_of_usage\": 0.0, \"purchased\": 263.0, \"purchase_value\": \"1,563.31\", \"avg_purchase_price\": 5.94, \"emergency_purchases\": 0}, {\"ingredient\": \"Lamb Chops (raw)\", \"unit\": \"kg\", \"stock_qty\": 8.0, \"reorder_level\": 3.5, \"used\": 51.75, \"used_per_day\": 1.725, \"days_of_stock_left\": 4.6, \"advice\": \"ok\", \"supplier\": \"Anatolia Meats\", \"supplier_lead_time_days\": 1, \"stock_value\": \"11,200.00\", \"wasted\": 0.0, \"waste_value\": 0.0, \"waste_pct_of_usage\": 0.0, \"purchased\": 49.25, \"purchase_value\": \"69,453.30\", \"avg_purchase_price\": \"1,410.22\", \"emergency_purchases\": 0}, {\"ingredient\": \"Rice\", \"unit\": \"kg\", \"stock_qty\": 12.82, \"reorder_level\": 6.0, \"used\": 84.12, \"used_per_day\": 2.804, \"days_of_stock_left\": 4.6, \"advice\": \"ok\", \"supplier\": \"Silk Road Dry Goods\", \"supplier_lead_time_days\": 4, \"stock_value\": 897.4, \"wasted\": 0.0, \"waste_value\": 0.0, \"waste_pct_of_usage\": 0.0, \"purchased\": 79.44, \"purchase_value\": \"5,567.85\", \"avg_purchase_price\": 70.09, \"emergency_purchases\": 0}, {\"ingredient\": \"Kashar Cheese\", \"unit\": \"kg\", \"stock_qty\": 11.18, \"reorder_level\": 5.0, \"used\": 70.52, \"used_per_day\": 2.351, \"days_of_stock_left\": 4.8, \"advice\": \"ok\", \"supplier\": \"Meadow Dairy\", \"supplier_lead_time_days\": 2, \"stock_value\": \"5,031.00\", \"wasted\": 0.0, \"waste_value\": 0.0, \"waste_pct_of_usage\": 0.0, \"purchased\": 67.2, \"purchase_value\": \"29,731.19\", \"avg_purchase_price\": 442.43, \"emergency_purchases\": 0}, {\"ingredient\": \"Pistachio Baklava (bulk)\", \"unit\": \"kg\", \"stock_qty\": 15.94, \"reorder_level\": 7.0, \"used\": 98.88, \"used_per_day\": 3.296, \"days_of_stock_left\": 4.8, \"advice\": \"ok\", \"supplier\": \"Sweet House Desserts\", \"supplier_lead_time_days\": 2, \"stock_value\": \"15,940.00\", \"wasted\": 0.0, \"waste_value\": 0.0, \"waste_pct_of_usage\": 0.0, \"purchased\": 94.32, \"purchase_value\": \"94,563.60\", \"avg_purchase_price\": \"1,002.58\", \"emergency_purchases\": 0}, {\"ingredient\": \"Kunefe (ready-made)\", \"unit\": \"piece\", \"stock_qty\": 202.0, \"reorder_level\": 82.0, \"used\": \"1,186.00\", \"used_per_day\": 39.533, \"days_of_stock_left\": 5.1, \"advice\": \"ok\", \"supplier\": \"Sweet House Desserts\", \"supplier_lead_time_days\": 2, \"stock_value\": \"18,180.00\", \"wasted\": 0.0, \"waste_value\": 0.0, \"waste_pct_of_usage\": 0.0, \"purchased\": \"1,143.00\", \"purchase_value\": \"102,811.32\", \"avg_purchase_price\": 89.95, \"emergency_purchases\": 0}, {\"ingredient\": \"Butter\", \"unit\": \"kg\", \"stock_qty\": 12.84, \"reorder_level\": 5.0, \"used\": 72.52, \"used_per_day\": 2.417, \"days_of_stock_left\": 5.3, \"advice\": \"ok\", \"supplier\": \"Meadow Dairy\", \"supplier_lead_time_days\": 2, \"stock_value\": \"7,704.00\", \"wasted\": 0.0, \"waste_value\": 0.0, \"waste_pct_of_usage\": 0.0, \"purchased\": 70.36, \"purchase_value\": \"41,829.84\", \"avg_purchase_price\": 594.51, \"emergency_purchases\": 0}, {\"ingredient\": \"Cola\", \"unit\": \"piece\", \"stock_qty\": 179.0, \"reorder_level\": 70.0, \"used\": \"1,022.00\", \"used_per_day\": 34.067, \"days_of_stock_left\": 5.3, \"advice\": \"ok\", \"supplier\": \"Bosphorus Beverages\", \"supplier_lead_time_days\": 3, \"stock_value\": \"5,370.00\", \"wasted\": 0.0, \"waste_value\": 0.0, \"waste_pct_of_usage\": 0.0, \"purchased\": 990.0, \"purchase_value\": \"29,701.53\", \"avg_purchase_price\": 30.0, \"emergency_purchases\": 0}, {\"ingredient\": \"Lemon\", \"unit\": \"kg\", \"stock_qty\": 23.18, \"reorder_level\": 9.0, \"used\": 132.1, \"used_per_day\": 4.403, \"days_of_stock_left\": 5.3, \"advice\": \"ok\", \"supplier\": \"Green Valley Produce\", \"supplier_lead_time_days\": 1, \"stock_value\": \"1,390.80\", \"wasted\": 3.825, \"waste_value\": 229.5, \"waste_pct_of_usage\": 2.8, \"purchased\": 131.605, \"purchase_value\": \"7,902.11\", \"avg_purchase_price\": 60.04, \"emergency_purchases\": 0}, {\"ingredient\": \"Parsley\", \"unit\": \"bunch\", \"stock_qty\": 86.1, \"reorder_level\": 34.0, \"used\": 488.7, \"used_per_day\": 16.29, \"days_of_stock_left\": 5.3, \"advice\": \"ok\", \"supplier\": \"Green Valley Produce\", \"supplier_lead_time_days\": 1, \"stock_value\": \"1,291.50\", \"wasted\": 15.831, \"waste_value\": 237.47, \"waste_pct_of_usage\": 3.1, \"purchased\": 489.631, \"purchase_value\": \"7,308.04\", \"avg_purchase_price\": 14.93, \"emergency_purchases\": 0}, {\"ingredient\": \"Yogurt\", \"unit\": \"kg\", \"stock_qty\": 53.65, \"reorder_level\": 21.0, \"used\": 304.1, \"used_per_day\": 10.137, \"days_of_stock_left\": 5.3, \"advice\": \"ok\", \"supplier\": \"Meadow Dairy\", \"supplier_lead_time_days\": 2, \"stock_value\": \"4,828.50\", \"wasted\": 0.0, \"waste_value\": 0.0, \"waste_pct_of_usage\": 0.0, \"purchased\": 294.75, \"purchase_value\": \"26,659.01\", \"avg_purchase_price\": 90.45, \"emergency_purchases\": 0}, {\"ingredient\": \"Ayran\", \"unit\": \"piece\", \"stock_qty\": 350.0, \"reorder_level\": 134.0, \"used\": \"1,938.00\", \"used_per_day\": 64.6, \"days_of_stock_left\": 5.4, \"advice\": \"ok\", \"supplier\": \"Meadow Dairy\", \"supplier_lead_time_days\": 2, \"stock_value\": \"5,250.00\", \"wasted\": 0.0, \"waste_value\": 0.0, \"waste_pct_of_usage\": 0.0, \"purchased\": \"1,887.00\", \"purchase_value\": \"28,592.23\", \"avg_purchase_price\": 15.15, \"emergency_purchases\": 0}, {\"ingredient\": \"Green Pepper\", \"unit\": \"kg\", \"stock_qty\": 26.815, \"reorder_level\": 10.5, \"used\": 149.895, \"used_per_day\": 4.997, \"days_of_stock_left\": 5.4, \"advice\": \"ok\", \"supplier\": \"Green Valley Produce\", \"supplier_lead_time_days\": 1, \"stock_value\": \"1,608.90\", \"wasted\": 4.391, \"waste_value\": 263.46, \"waste_pct_of_usage\": 2.8, \"purchased\": 150.101, \"purchase_value\": \"8,941.08\", \"avg_purchase_price\": 59.57, \"emergency_purchases\": 0}, {\"ingredient\": \"Onion\", \"unit\": \"kg\", \"stock_qty\": 50.495, \"reorder_level\": 19.5, \"used\": 282.07, \"used_per_day\": 9.402, \"days_of_stock_left\": 5.4, \"advice\": \"ok\", \"supplier\": \"Green Valley Produce\", \"supplier_lead_time_days\": 1, \"stock_value\": \"1,262.38\", \"wasted\": 0.0, \"waste_value\": 0.0, \"waste_pct_of_usage\": 0.0, \"purchased\": 274.065, \"purchase_value\": \"6,844.86\", \"avg_purchase_price\": 24.98, \"emergency_purchases\": 0}, {\"ingredient\": \"Red Lentils\", \"unit\": \"kg\", \"stock_qty\": 32.0, \"reorder_level\": 12.5, \"used\": 178.13, \"used_per_day\": 5.938, \"days_of_stock_left\": 5.4, \"advice\": \"ok\", \"supplier\": \"Silk Road Dry Goods\", \"supplier_lead_time_days\": 4, \"stock_value\": \"2,880.00\", \"wasted\": 0.0, \"waste_value\": 0.0, \"waste_pct_of_usage\": 0.0, \"purchased\": 173.13, \"purchase_value\": \"15,417.92\", \"avg_purchase_price\": 89.05, \"emergency_purchases\": 0}, {\"ingredient\": \"Tomato\", \"unit\": \"kg\", \"stock_qty\": 97.61, \"reorder_level\": 37.5, \"used\": 545.68, \"used_per_day\": 18.189, \"days_of_stock_left\": 5.4, \"advice\": \"ok\", \"supplier\": \"Green Valley Produce\", \"supplier_lead_time_days\": 1, \"stock_value\": \"3,904.40\", \"wasted\": 14.669, \"waste_value\": 586.76, \"waste_pct_of_usage\": 2.6, \"purchased\": 544.959, \"purchase_value\": \"21,838.59\", \"avg_purchase_price\": 40.07, \"emergency_purchases\": 0}, {\"ingredient\": \"Lamb Meat\", \"unit\": \"kg\", \"stock_qty\": 60.44, \"reorder_level\": 23.0, \"used\": 331.1, \"used_per_day\": 11.037, \"days_of_stock_left\": 5.5, \"advice\": \"ok\", \"supplier\": \"Anatolia Meats\", \"supplier_lead_time_days\": 1, \"stock_value\": \"54,396.00\", \"wasted\": 0.0, \"waste_value\": 0.0, \"waste_pct_of_usage\": 0.0, \"purchased\": 323.04, \"purchase_value\": \"289,431.35\", \"avg_purchase_price\": 895.96, \"emergency_purchases\": 0}, {\"ingredient\": \"Pide Dough\", \"unit\": \"piece\", \"stock_qty\": 377.0, \"reorder_level\": 141.0, \"used\": \"2,051.00\", \"used_per_day\": 68.367, \"days_of_stock_left\": 5.5, \"advice\": \"ok\", \"supplier\": \"Golden Crust Bakery\", \"supplier_lead_time_days\": 1, \"stock_value\": \"4,524.00\", \"wasted\": 0.0, \"waste_value\": 0.0, \"waste_pct_of_usage\": 0.0, \"purchased\": \"2,004.00\", \"purchase_value\": \"24,488.62\", \"avg_purchase_price\": 12.22, \"emergency_purchases\": 0}, {\"ingredient\": \"Turnip Juice\", \"unit\": \"piece\", \"stock_qty\": 147.0, \"reorder_level\": 55.0, \"used\": 798.0, \"used_per_day\": 26.6, \"days_of_stock_left\": 5.5, \"advice\": \"ok\", \"supplier\": \"Bosphorus Beverages\", \"supplier_lead_time_days\": 3, \"stock_value\": \"3,675.00\", \"wasted\": 0.0, \"waste_value\": 0.0, \"waste_pct_of_usage\": 0.0, \"purchased\": 780.0, \"purchase_value\": \"19,331.63\", \"avg_purchase_price\": 24.78, \"emergency_purchases\": 0}, {\"ingredient\": \"Soda\", \"unit\": \"piece\", \"stock_qty\": 82.0, \"reorder_level\": 30.0, \"used\": 434.0, \"used_per_day\": 14.467, \"days_of_stock_left\": 5.7, \"advice\": \"ok\", \"supplier\": \"Bosphorus Beverages\", \"supplier_lead_time_days\": 3, \"stock_value\": \"1,476.00\", \"wasted\": 0.0, \"waste_value\": 0.0, \"waste_pct_of_usage\": 0.0, \"purchased\": 426.0, \"purchase_value\": \"7,668.04\", \"avg_purchase_price\": 18.0, \"emergency_purchases\": 0}, {\"ingredient\": \"Turkish Coffee\", \"unit\": \"kg\", \"stock_qty\": 0.468, \"reorder_level\": 0.5, \"used\": 1.6, \"used_per_day\": 0.053, \"days_of_stock_left\": 8.8, \"advice\": \"order: below the reorder level\", \"supplier\": \"Bosphorus Beverages\", \"supplier_lead_time_days\": 3, \"stock_value\": 421.2, \"wasted\": 0.0, \"waste_value\": 0.0, \"waste_pct_of_usage\": 0.0, \"purchased\": 1.568, \"purchase_value\": \"1,406.82\", \"avg_purchase_price\": 897.21, \"emergency_purchases\": 0}], \"by_supplier\": [{\"supplier\": \"Anatolia Meats\", \"ingredients\": 4, \"purchase_value\": \"943,149.68\", \"emergency_purchases\": 2}, {\"supplier\": \"Sweet House Desserts\", \"ingredients\": 3, \"purchase_value\": \"218,994.96\", \"emergency_purchases\": 0}, {\"supplier\": \"Meadow Dairy\", \"ingredients\": 5, \"purchase_value\": \"128,375.58\", \"emergency_purchases\": 0}, {\"supplier\": \"Bosphorus Beverages\", \"ingredients\": 6, \"purchase_value\": \"73,862.39\", \"emergency_purchases\": 0}, {\"supplier\": \"Golden Crust Bakery\", \"ingredients\": 3, \"purchase_value\": \"70,930.27\", \"emergency_purchases\": 2}, {\"supplier\": \"Green Valley Produce\", \"ingredients\": 6, \"purchase_value\": \"57,339.13\", \"emergency_purchases\": 3}, {\"supplier\": \"Silk Road Dry Goods\", \"ingredients\": 3, \"purchase_value\": \"22,866.08\", \"emergency_purchases\": 0}], \"notes\": [\"Stock is today's; used, wasted and purchased are for the period.\", \"days_of_stock_left = stock / average daily usage in the period (empty = not used).\", \"Emergency purchases cost about 25% more than the normal price.\"]}"
+        }
+      ],
+      "final_text": "",
+      "approvals_asked": [],
+      "input_tokens": 179736,
+      "output_tokens": 671,
+      "seconds": 18.51,
+      "error": "no final answer after 10 steps"
+    },
+    "run": 2,
+    "language": "en",
+    "answer_language": null,
+    "answer_matches_saved": null,
+    "language_ok": null
+  },
+  {
+    "id": "hard-one-order-customers",
+    "category": "hard",
+    "prompt": "How many registered customers have placed exactly one paid order?",
+    "passed": true,
+    "tool_ok": true,
+    "reasons": [],
+    "trajectory": {
+      "calls": [
+        {
+          "tool": "analyze",
+          "args": {
+            "dataset": "customers",
+            "metrics": [
+              "count"
+            ],
+            "filters": {
+              "orders_paid": 1
+            },
+            "period": null,
+            "date_from": null,
+            "date_to": null,
+            "sort_by": null,
+            "order": null,
+            "limit": 50
+          },
+          "is_error": true,
+          "result": "Error executing tool analyze: POS API error 422: Unknown column of customers 'orders_paid'. Did you mean orders? Valid: customer_id, customer, type, email, district, marketing_opt_in, joined, orders, total_spent, avg_ticket, first_order, last_order, days_since_last_order, favourite_item, favourite_item_quantity, favourite_channel, segment."
+        },
+        {
+          "tool": "query_data",
+          "args": {
+            "sql": "SELECT COUNT(*) AS count FROM customers WHERE type = 'registered' AND orders = 1;",
+            "limit": 50
+          },
+          "is_error": false,
+          "result": "{\"period\": \"all_time (no period given: the tables hold every day; filter on the date column or pass period)\", \"tables_read\": {\"orders\": \"all rows\", \"customers\": \"all rows\"}, \"note\": \"These rows include cancelled and open orders (and voided lines). For sales, read FROM sales instead of orders and sold_items instead of order_items.\", \"columns\": [\"count\"], \"rows\": [{\"count\": 54}], \"row_count\": 1, \"truncated\": false}"
+        }
+      ],
+      "final_text": "The restaurant has 54 registered customers who have placed exactly one paid order.",
+      "approvals_asked": [],
+      "input_tokens": 51498,
+      "output_tokens": 117,
+      "seconds": 3.23,
+      "error": null
+    },
+    "run": 2,
+    "language": "en",
+    "answer_language": "en",
+    "answer_matches_saved": null,
+    "language_ok": true
+  },
+  {
+    "id": "analytics-revenue-vs-week-before",
+    "category": "analytics",
+    "prompt": "What was last week's revenue, and what was it the week before?",
+    "passed": true,
+    "tool_ok": true,
+    "reasons": [],
+    "trajectory": {
+      "calls": [
+        {
+          "tool": "get_sales_report",
+          "args": {
+            "date_from": "-7",
+            "date_to": "-1",
+            "period": "",
+            "user_message": ""
+          },
+          "is_error": false,
+          "result": "{\"check\": \"If the user said 'last week' or 'the week before last', 2026-12-09 to 2026-12-15 are the WRONG days (a week is Monday to Sunday). Do not answer with them: call again now with period='last_week' or period='week_before_last', no dates, and every other argument as it was.\", \"date_from\": \"2026-12-09\", \"date_to\": \"2026-12-15\", \"group_by\": \"day\", \"total_orders\": 746, \"total_revenue\": \"1,718,100.50\", \"avg_ticket\": \"2,303.08\", \"rows\": [{\"key\": \"2026-12-09\", \"orders\": 97, \"revenue\": \"226,225.00\", \"avg_ticket\": \"2,332.22\"}, {\"key\": \"2026-12-10\", \"orders\": 103, \"revenue\": \"218,698.00\", \"avg_ticket\": \"2,123.28\"}, {\"key\": \"2026-12-11\", \"orders\": 111, \"revenue\": \"263,983.50\", \"avg_ticket\": \"2,378.23\"}, {\"key\": \"2026-12-12\", \"orders\": 144, \"revenue\": \"326,369.25\", \"avg_ticket\": \"2,266.45\"}, {\"key\": \"2026-12-13\", \"orders\": 139, \"revenue\": \"318,573.75\", \"avg_ticket\": \"2,291.90\"}, {\"key\": \"2026-12-14\", \"orders\": 74, \"revenue\": \"174,425.00\", \"avg_ticket\": \"2,357.09\"}, {\"key\": \"2026-12-15\", \"orders\": 78, \"revenue\": \"189,826.00\", \"avg_ticket\": \"2,433.67\"}]}"
+        },
+        {
+          "tool": "get_sales_report",
+          "args": {
+            "date_from": "-14",
+            "date_to": "-8",
+            "period": "",
+            "user_message": ""
+          },
+          "is_error": false,
+          "result": "{\"check\": \"If the user said 'last week' or 'the week before last', 2026-12-02 to 2026-12-08 are the WRONG days (a week is Monday to Sunday). Do not answer with them: call again now with period='last_week' or period='week_before_last', no dates, and every other argument as it was.\", \"date_from\": \"2026-12-02\", \"date_to\": \"2026-12-08\", \"group_by\": \"day\", \"total_orders\": 718, \"total_revenue\": \"1,649,829.50\", \"avg_ticket\": \"2,297.81\", \"rows\": [{\"key\": \"2026-12-02\", \"orders\": 84, \"revenue\": \"194,685.50\", \"avg_ticket\": \"2,317.68\"}, {\"key\": \"2026-12-03\", \"orders\": 94, \"revenue\": \"208,579.00\", \"avg_ticket\": \"2,218.93\"}, {\"key\": \"2026-12-04\", \"orders\": 110, \"revenue\": \"249,079.00\", \"avg_ticket\": \"2,264.35\"}, {\"key\": \"2026-12-05\", \"orders\": 129, \"revenue\": \"296,042.00\", \"avg_ticket\": \"2,294.90\"}, {\"key\": \"2026-12-06\", \"orders\": 139, \"revenue\": \"294,124.50\", \"avg_ticket\": \"2,116.00\"}, {\"key\": \"2026-12-07\", \"orders\": 82, \"revenue\": \"213,002.00\", \"avg_ticket\": \"2,597.59\"}, {\"key\": \"2026-12-08\", \"orders\": 80, \"revenue\": \"194,317.50\", \"avg_ticket\": \"2,428.97\"}]}"
+        },
+        {
+          "tool": "get_sales_report",
+          "args": {
+            "period": "last_week",
+            "user_message": ""
+          },
+          "is_error": false,
+          "result": "{\"date_from\": \"2026-12-07\", \"date_to\": \"2026-12-13\", \"group_by\": \"day\", \"total_orders\": 756, \"total_revenue\": \"1,761,169.00\", \"avg_ticket\": \"2,329.59\", \"rows\": [{\"key\": \"2026-12-07\", \"orders\": 82, \"revenue\": \"213,002.00\", \"avg_ticket\": \"2,597.59\"}, {\"key\": \"2026-12-08\", \"orders\": 80, \"revenue\": \"194,317.50\", \"avg_ticket\": \"2,428.97\"}, {\"key\": \"2026-12-09\", \"orders\": 97, \"revenue\": \"226,225.00\", \"avg_ticket\": \"2,332.22\"}, {\"key\": \"2026-12-10\", \"orders\": 103, \"revenue\": \"218,698.00\", \"avg_ticket\": \"2,123.28\"}, {\"key\": \"2026-12-11\", \"orders\": 111, \"revenue\": \"263,983.50\", \"avg_ticket\": \"2,378.23\"}, {\"key\": \"2026-12-12\", \"orders\": 144, \"revenue\": \"326,369.25\", \"avg_ticket\": \"2,266.45\"}, {\"key\": \"2026-12-13\", \"orders\": 139, \"revenue\": \"318,573.75\", \"avg_ticket\": \"2,291.90\"}]}"
+        },
+        {
+          "tool": "get_sales_report",
+          "args": {
+            "period": "week_before_last",
+            "user_message": ""
+          },
+          "is_error": false,
+          "result": "{\"date_from\": \"2026-11-30\", \"date_to\": \"2026-12-06\", \"group_by\": \"day\", \"total_orders\": 710, \"total_revenue\": \"1,586,421.00\", \"avg_ticket\": \"2,234.40\", \"rows\": [{\"key\": \"2026-11-30\", \"orders\": 71, \"revenue\": \"160,399.00\", \"avg_ticket\": \"2,259.14\"}, {\"key\": \"2026-12-01\", \"orders\": 83, \"revenue\": \"183,512.00\", \"avg_ticket\": \"2,210.99\"}, {\"key\": \"2026-12-02\", \"orders\": 84, \"revenue\": \"194,685.50\", \"avg_ticket\": \"2,317.68\"}, {\"key\": \"2026-12-03\", \"orders\": 94, \"revenue\": \"208,579.00\", \"avg_ticket\": \"2,218.93\"}, {\"key\": \"2026-12-04\", \"orders\": 110, \"revenue\": \"249,079.00\", \"avg_ticket\": \"2,264.35\"}, {\"key\": \"2026-12-05\", \"orders\": 129, \"revenue\": \"296,042.00\", \"avg_ticket\": \"2,294.90\"}, {\"key\": \"2026-12-06\", \"orders\": 139, \"revenue\": \"294,124.50\", \"avg_ticket\": \"2,116.00\"}]}"
+        }
+      ],
+      "final_text": "Here are the sales figures for the requested periods:\n\n**Last week (2026-12-07 to 2026-12-13):**\nTotal revenue: 1,761,169.00 TRY\n\n**Week before last (2026-11-30 to 2026-12-06):**\nTotal revenue: 1,586,421.00 TRY",
+      "approvals_asked": [],
+      "input_tokens": 54366,
+      "output_tokens": 207,
+      "seconds": 5.42,
+      "error": null
+    },
+    "run": 3,
+    "language": "en",
+    "answer_language": "en",
+    "answer_matches_saved": null,
+    "language_ok": true
+  },
+  {
+    "id": "analytics-delivery-revenue",
+    "category": "analytics",
+    "prompt": "How much of last week's revenue came from delivery?",
+    "passed": true,
+    "tool_ok": true,
+    "reasons": [],
+    "trajectory": {
+      "calls": [
+        {
+          "tool": "get_sales_report",
+          "args": {
+            "date_from": "-6",
+            "date_to": "today",
+            "group_by": "channel",
+            "period": "last_week"
+          },
+          "is_error": false,
+          "result": "{\"date_from\": \"2026-12-07\", \"date_to\": \"2026-12-13\", \"group_by\": \"channel\", \"total_orders\": 756, \"total_revenue\": \"1,761,169.00\", \"avg_ticket\": \"2,329.59\", \"rows\": [{\"key\": \"delivery\", \"orders\": 139, \"revenue\": \"225,740.50\", \"avg_ticket\": \"1,624.03\", \"orders_share_pct\": 18.4, \"revenue_share_pct\": 12.8}, {\"key\": \"dineIn\", \"orders\": 518, \"revenue\": \"1,425,151.50\", \"avg_ticket\": \"2,751.26\", \"orders_share_pct\": 68.5, \"revenue_share_pct\": 80.9}, {\"key\": \"pickup\", \"orders\": 99, \"revenue\": \"110,277.00\", \"avg_ticket\": \"1,113.91\", \"orders_share_pct\": 13.1, \"revenue_share_pct\": 6.3}]}"
+        }
+      ],
+      "final_text": "In the week from December 7 to December 13 (last week), TRY 225,740.50 of the total revenue of TRY 1,761,169.00 came from delivery, which is 12.8% of all sales.\n\nThis period includes today = December 13; next week will be different.\nWould you like to compare it with this week or another date range?",
+      "approvals_asked": [],
+      "input_tokens": 34380,
+      "output_tokens": 131,
+      "seconds": 3.02,
+      "error": null
+    },
+    "run": 3,
+    "language": "en",
+    "answer_language": "en",
+    "answer_matches_saved": null,
+    "language_ok": true
+  },
+  {
+    "id": "analytics-customer-spend",
+    "category": "analytics",
+    "prompt": "How many orders has Lisa Thomas placed in the last 30 days, and how much did she spend?",
+    "passed": false,
+    "tool_ok": true,
+    "reasons": [
+      "answer does not state revenue = 20,794"
+    ],
+    "trajectory": {
+      "calls": [
+        {
+          "tool": "analyze",
+          "args": {
+            "dataset": "order_items",
+            "metrics": [
+              "orders",
+              "revenue"
+            ],
+            "group_by": [
+              "customer"
+            ],
+            "filters": {
+              "customer": "Lisa Thomas"
+            },
+            "period": "last_30_days"
+          },
+          "is_error": false,
+          "result": "{\"period\": \"last_30_days\", \"date_from\": \"2026-11-17\", \"date_to\": \"2026-12-16\", \"days\": 30, \"note\": \"These are items: quantity = units, not orders, and revenue = the lines before any discount on the bill. How many orders a customer placed and what they paid: dataset='orders', metrics=['orders', 'revenue'].\", \"dataset\": \"order_items\", \"group_by\": [\"customer\"], \"filters\": {\"customer\": \"Lisa Thomas\", \"order_status\": \"paid\", \"status\": \"active\"}, \"rows\": [{\"customer\": \"Lisa Thomas\", \"customer_id\": 291, \"orders\": 10, \"revenue\": \"21,035.00\"}], \"row_count\": 1, \"truncated\": false, \"totals\": {\"orders\": 10, \"revenue\": \"21,035.00\"}, \"rows_counted\": 71}"
+        }
+      ],
+      "final_text": "In the last 30 days (from November 17 to December 16), Lisa Thomas placed **10 orders** and spent **21,035 TRY**.\n\n(Note: The tool returned revenue as the sum of line items before any bill discounts. If you need the net amount she paid, let me know.)",
+      "approvals_asked": [],
+      "input_tokens": 34340,
+      "output_tokens": 120,
+      "seconds": 3.33,
+      "error": null
+    },
+    "run": 3,
+    "language": "en",
+    "answer_language": "en",
+    "answer_matches_saved": null,
+    "language_ok": true
+  },
+  {
+    "id": "hard-week-before-last",
+    "category": "hard",
+    "prompt": "How much revenue did we make the week before last?",
+    "passed": true,
+    "tool_ok": true,
+    "reasons": [],
+    "trajectory": {
+      "calls": [
+        {
+          "tool": "get_sales_report",
+          "args": {
+            "group_by": "day",
+            "period": "week_before_last"
+          },
+          "is_error": false,
+          "result": "{\"date_from\": \"2026-11-30\", \"date_to\": \"2026-12-06\", \"group_by\": \"day\", \"total_orders\": 710, \"total_revenue\": \"1,586,421.00\", \"avg_ticket\": \"2,234.40\", \"rows\": [{\"key\": \"2026-11-30\", \"orders\": 71, \"revenue\": \"160,399.00\", \"avg_ticket\": \"2,259.14\"}, {\"key\": \"2026-12-01\", \"orders\": 83, \"revenue\": \"183,512.00\", \"avg_ticket\": \"2,210.99\"}, {\"key\": \"2026-12-02\", \"orders\": 84, \"revenue\": \"194,685.50\", \"avg_ticket\": \"2,317.68\"}, {\"key\": \"2026-12-03\", \"orders\": 94, \"revenue\": \"208,579.00\", \"avg_ticket\": \"2,218.93\"}, {\"key\": \"2026-12-04\", \"orders\": 110, \"revenue\": \"249,079.00\", \"avg_ticket\": \"2,264.35\"}, {\"key\": \"2026-12-05\", \"orders\": 129, \"revenue\": \"296,042.00\", \"avg_ticket\": \"2,294.90\"}, {\"key\": \"2026-12-06\", \"orders\": 139, \"revenue\": \"294,124.50\", \"avg_ticket\": \"2,116.00\"}]}"
+        }
+      ],
+      "final_text": "Last week's revenue was TRY 1,586,421.00 over the seven days from November 30 to December 6, 2026 (the week before last). The highest daily revenue of TRY 296,042.00 came on December 5, and the lowest was TRY 160,399.00 on November 30.",
+      "approvals_asked": [],
+      "input_tokens": 34523,
+      "output_tokens": 115,
+      "seconds": 2.74,
+      "error": null
+    },
+    "run": 3,
+    "language": "en",
+    "answer_language": "en",
+    "answer_matches_saved": null,
+    "language_ok": true
+  },
+  {
+    "id": "hard-refunds",
+    "category": "hard",
+    "prompt": "How many refunds did we give in the last 30 days, and how much money was that?",
+    "passed": true,
+    "tool_ok": true,
+    "reasons": [],
+    "trajectory": {
+      "calls": [
+        {
+          "tool": "analyze",
+          "args": {
+            "dataset": "refunds",
+            "metrics": [
+              "count",
+              "sum_amount"
+            ],
+            "period": "last_30_days"
+          },
+          "is_error": true,
+          "result": "Error executing tool analyze: POS API error 422: Unknown metric for refunds 'sum_amount'. Did you mean amount, avg_amount? Valid: refunds, amount, avg_amount."
+        },
+        {
+          "tool": "analyze",
+          "args": {
+            "dataset": "refunds",
+            "metrics": [
+              "count",
+              "amount"
+            ],
+            "period": "last_30_days"
+          },
+          "is_error": false,
+          "result": "{\"period\": \"last_30_days\", \"date_from\": \"2026-11-17\", \"date_to\": \"2026-12-16\", \"days\": 30, \"dataset\": \"refunds\", \"group_by\": [], \"filters\": {}, \"rows\": [{\"refunds\": 13, \"amount\": \"23,077.40\"}], \"row_count\": 1, \"truncated\": false, \"totals\": {\"refunds\": 13, \"amount\": \"23,077.40\"}, \"rows_counted\": 13}"
+        }
+      ],
+      "final_text": "In the last 30 days (from November 17 to December 16), you gave out a total of **13 refunds**, worth **23,077.40 TRY**.\n\nWould you like to see which items were most often refunded?",
+      "approvals_asked": [],
+      "input_tokens": 51418,
+      "output_tokens": 124,
+      "seconds": 2.93,
+      "error": null
+    },
+    "run": 3,
+    "language": "en",
+    "answer_language": "en",
+    "answer_matches_saved": null,
+    "language_ok": true
+  },
+  {
+    "id": "hard-top-supplier",
+    "category": "hard",
+    "prompt": "Which supplier did we buy the most from, in money, in the last 30 days?",
+    "passed": true,
+    "tool_ok": true,
+    "reasons": [],
+    "trajectory": {
+      "calls": [
+        {
+          "tool": "analyze",
+          "args": {
+            "dataset": "stock_movements",
+            "metrics": [
+              "supplier_value"
+            ],
+            "group_by": [
+              "supplier"
+            ],
+            "period": "last_30_days",
+            "order": "desc",
+            "limit": 1
+          },
+          "is_error": true,
+          "result": "Error executing tool analyze: POS API error 422: Unknown metric for stock_movements 'supplier_value'. Did you mean value? Valid: movements, quantity, quantity_in, quantity_out, value, avg_unit_cost."
+        },
+        {
+          "tool": "describe_data",
+          "args": {
+            "table": "stock_movements"
+          },
+          "is_error": false,
+          "result": "{\"tables\": {\"stock_movements\": {\"description\": \"Stock ledger: every change of an ingredient's stock. quantity is positive for stock in (purchase, returned) and negative for stock out (sale, waste).\", \"columns\": {\"movement_id\": \"int: ledger row\", \"date\": \"text: local day, YYYY-MM-DD\", \"month\": \"text: YYYY-MM\", \"week\": \"text: ISO week, YYYY-Www (weeks start on Monday)\", \"weekday\": \"text: Monday .. Sunday\", \"hour\": \"int: local hour of day, 0-23\", \"daypart\": \"text: morning (<12), lunch (12-14), afternoon (15-17), dinner (18-21), late (22+)\", \"ingredient_id\": \"int: ingredients.ingredient_id\", \"ingredient\": \"text: ingredient\", \"unit\": \"text: kg, piece, bunch\", \"reason\": \"text: sale, purchase, waste, adjustment, returned\", \"quantity\": \"number: signed change\", \"unit_cost\": \"number: cost per unit when it happened (the price paid, for a purchase)\", \"value\": \"number: absolute quantity x unit_cost\", \"supplier\": \"text: the ingredient's supplier\", \"note\": \"text: e.g. 'Emergency purchase (supplier delay)'\"}, \"metrics\": {\"movements\": \"ledger rows\", \"quantity\": \"net change (in minus out)\", \"quantity_in\": \"stock in\", \"quantity_out\": \"stock out\", \"value\": \"absolute quantity x unit cost\", \"avg_unit_cost\": \"average price per unit, weighted\"}}}, \"sql_views\": {\"sales\": \"paid orders\", \"sold_items\": \"order lines of paid orders that were not voided\"}, \"periods\": [\"today\", \"yesterday\", \"this_week\", \"last_week\", \"week_before_last\", \"this_month\", \"last_month\", \"month_before_last\", \"last_7_days\", \"last_30_days\", \"last_90_days\", \"this_year\", \"all_time\", \"last_N_days\"]}"
+        },
+        {
+          "tool": "analyze",
+          "args": {
+            "dataset": "stock_movements",
+            "metrics": [
+              "value"
+            ],
+            "group_by": [
+              "supplier"
+            ],
+            "period": "last_30_days",
+            "order": "desc",
+            "limit": 1,
+            "user_message": "Which supplier did we buy the most from, in money, in the last 30 days?"
+          },
+          "is_error": false,
+          "result": "{\"period\": \"last_30_days\", \"date_from\": \"2026-11-17\", \"date_to\": \"2026-12-16\", \"days\": 30, \"dataset\": \"stock_movements\", \"group_by\": [\"supplier\"], \"filters\": {}, \"rows\": [{\"supplier\": \"Anatolia Meats\", \"value\": \"2,215,793.08\"}], \"row_count\": 7, \"truncated\": true, \"totals\": {\"value\": \"3,514,280.77\"}, \"rows_counted\": 1195, \"answer_the_user_in\": \"English\"}"
+        }
+      ],
+      "final_text": "The supplier from whom the restaurant bought the most in terms of money in the last 30 days (from November 17 to December 16, 2026) is **Anatolia Meats**, with a total purchase value of **TRY 2,215,793.08**.",
+      "approvals_asked": [],
+      "input_tokens": 69616,
+      "output_tokens": 211,
+      "seconds": 5.08,
+      "error": null
+    },
+    "run": 3,
+    "language": "en",
+    "answer_language": "en",
+    "answer_matches_saved": null,
+    "language_ok": true
+  },
+  {
+    "id": "hard-one-order-customers",
+    "category": "hard",
+    "prompt": "How many registered customers have placed exactly one paid order?",
+    "passed": true,
+    "tool_ok": true,
+    "reasons": [],
+    "trajectory": {
+      "calls": [
+        {
+          "tool": "analyze",
+          "args": {
+            "dataset": "customers",
+            "metrics": [
+              "registered_customers"
+            ],
+            "group_by": [
+              "orders"
+            ],
+            "filters": {
+              "orders": 1
+            },
+            "period": null,
+            "limit": 20,
+            "user_message": "How many registered customers have placed exactly one paid order?"
+          },
+          "is_error": true,
+          "result": "Error executing tool analyze: POS API error 422: Unknown metric for customers 'registered_customers'. Did you mean customers? Valid: customers, orders, total_spent, avg_spent, avg_orders, avg_ticket, avg_days_since_last_order."
+        },
+        {
+          "tool": "describe_data",
+          "args": {},
+          "is_error": false,
+          "result": "{\"tables\": {\"orders\": {\"description\": \"One row per order, every status. For sales use status = 'paid'. total = subtotal - discount, VAT included; tip and delivery_fee are on top of it.\", \"columns\": \"order_id, date, month, week, weekday, hour, daypart, opened_at, closed_at, channel, source, status, table_name, area, staff_id, staff, courier, customer_id, customer, customer_type, district, guest_count, items, subtotal, discount, discount_reason, total, tip, tax, delivery_fee, commission, cost, profit, payment_method, duration_minutes, kitchen_minutes, delivery_zone, delivery_minutes, is_late, rating, refunded\", \"metrics\": \"orders, revenue, gross_sales, discounts, discounted_orders, avg_ticket, median_ticket, min_ticket, max_ticket, guests, revenue_per_guest, items, items_per_order, tips, tip_pct, tax, revenue_ex_tax, delivery_fees, commission, commission_pct, cost, food_cost_pct, gross_profit, profit, margin_pct, customers, avg_duration_minutes, avg_kitchen_minutes, avg_delivery_minutes, max_delivery_minutes, late_deliveries, late_delivery_pct, avg_rating, reviews, refunds, refunded_orders\", \"analyze_counts_only\": {\"status\": \"paid\"}}, \"order_items\": {\"description\": \"One row per order line. For items sold use order_status = 'paid' AND status = 'active'.\", \"columns\": \"line_id, order_id, date, month, week, weekday, hour, daypart, channel, source, order_status, table_name, area, staff, customer_id, customer, customer_type, item_id, item, category, station, options, note, quantity, unit_price, line_total, unit_cost, line_cost, line_profit, status, void_reason, prep_minutes, wait_minutes, kitchen_status, is_vegetarian\", \"metrics\": \"quantity, revenue, cost, profit, margin_pct, food_cost_pct, avg_price, orders, customers, lines, avg_prep_minutes, max_prep_minutes, avg_wait_minutes\", \"analyze_counts_only\": {\"order_status\": \"paid\", \"status\": \"active\"}}, \"customers\": {\"description\": \"One row per customer with lifetime figures (paid orders only). Guests are one-off checkouts: for loyalty questions use type = 'registered'.\", \"columns\": \"customer_id, customer, type, email, district, marketing_opt_in, joined, orders, total_spent, avg_ticket, first_order, last_order, days_since_last_order, favourite_item, favourite_item_quantity, favourite_channel, segment\", \"metrics\": \"customers, orders, total_spent, avg_spent, avg_orders, avg_ticket, avg_days_since_last_order\"}, \"menu\": {\"description\": \"One row per menu item with its price, ingredient cost and margin today.\", \"columns\": \"item_id, item, category, price, cost, margin, margin_pct, station, prep_minutes, is_vegetarian, allergens, is_active, has_options\", \"metrics\": \"items, avg_price, avg_cost, avg_margin_pct\"}, \"recipes\": {\"description\": \"Ingredients of one portion of each menu item: which dishes use an ingredient.\", \"columns\": \"item_id, item, category, ingredient_id, ingredient, quantity, unit, cost\"}, \"ingredients\": {\"description\": \"Current stock per ingredient.\", \"columns\": \"ingredient_id, ingredient, unit, stock_qty, reorder_level, below_reorder, unit_cost, stock_value, supplier\", \"metrics\": \"ingredients, stock_value, below_reorder\"}, \"stock_movements\": {\"description\": \"Stock ledger: every change of an ingredient's stock. quantity is positive for stock in (purchase, returned) and negative for stock out (sale, waste).\", \"columns\": \"movement_id, date, month, week, weekday, hour, daypart, ingredient_id, ingredient, unit, reason, quantity, unit_cost, value, supplier, note\", \"metrics\": \"movements, quantity, quantity_in, quantity_out, value, avg_unit_cost\"}, \"shifts\": {\"description\": \"One row per worked shift: labor hours and cost.\", \"columns\": \"shift_id, date, month, week, weekday, hour, daypart, staff_id, staff, role, clock_in, clock_out, hours, hourly_wage, labor_cost\", \"metrics\": \"shifts, hours, labor_cost, avg_hourly_wage, staff\"}, \"reservations\": {\"description\": \"Table bookings. The date columns are the day and time the table is reserved for.\", \"columns\": \"reservation_id, date, month, week, weekday, hour, daypart, reserved_for, table_name, area, guest_name, party_size, status, source, lead_hours, order_id\", \"metrics\": \"reservations, guests, avg_party_size, no_shows, no_show_pct, cancelled, cancelled_pct, avg_lead_hours\"}, \"reviews\": {\"description\": \"Guest ratings of orders, 1 (bad) to 5 (great).\", \"columns\": \"review_id, order_id, date, month, week, weekday, hour, daypart, rating, comment, channel, source, staff, courier, delivery_zone, delivery_minutes, is_late, order_total\", \"metrics\": \"reviews, avg_rating, low_ratings, low_rating_pct, five_star_pct\"}, \"expenses\": {\"description\": \"Running costs other than ingredients and wages.\", \"columns\": \"expense_id, date, month, week, weekday, category, amount, note\", \"metrics\": \"amount, entries, avg_amount\"}, \"refunds\": {\"description\": \"Money given back after an order was paid.\", \"columns\": \"refund_id, order_id, date, month, week, weekday, hour, daypart, amount, reason, channel, source\", \"metrics\": \"refunds, amount, avg_amount\"}, \"payments\": {\"description\": \"One row per payment by a guest (an order paid half cash, half card has two). What the restaurant paid its suppliers: stock_movements with reason = 'purchase', column value.\", \"columns\": \"payment_id, order_id, date, month, week, weekday, hour, daypart, method, amount, channel\", \"metrics\": \"payments, amount, avg_amount\"}, \"staff\": {\"description\": \"Staff members.\", \"columns\": \"staff_id, staff, role, hourly_wage, is_active\"}, \"dining_tables\": {\"description\": \"The restaurant's tables.\", \"columns\": \"table_id, table_name, area, capacity, status\"}, \"suppliers\": {\"description\": \"Suppliers.\", \"columns\": \"supplier, category, lead_time_days, ingredients\"}}, \"sql_views\": {\"sales\": \"paid orders\", \"sold_items\": \"order lines of paid orders that were not voided\"}, \"periods\": [\"today\", \"yesterday\", \"this_week\", \"last_week\", \"week_before_last\", \"this_month\", \"last_month\", \"month_before_last\", \"last_7_days\", \"last_30_days\", \"last_90_days\", \"this_year\", \"all_time\", \"last_N_days\"]}"
+        },
+        {
+          "tool": "analyze",
+          "args": {
+            "dataset": "customers",
+            "metrics": [
+              "customers"
+            ],
+            "group_by": null,
+            "filters": {
+              "type": "registered",
+              "orders": 1
+            },
+            "period": null,
+            "limit": 20,
+            "user_message": "How many registered customers have placed exactly one paid order?"
+          },
+          "is_error": false,
+          "result": "{\"period\": \"not applicable: this table has no dates (it is the state today)\", \"dataset\": \"customers\", \"group_by\": [], \"filters\": {\"type\": \"registered\", \"orders\": 1}, \"rows\": [{\"customers\": 54}], \"row_count\": 1, \"truncated\": false, \"totals\": {\"customers\": 54}, \"rows_counted\": 54, \"answer_the_user_in\": \"English\"}"
+        }
+      ],
+      "final_text": "There are currently 54 registered customers who have placed exactly one paid order.",
+      "approvals_asked": [],
+      "input_tokens": 71812,
+      "output_tokens": 157,
+      "seconds": 4.36,
+      "error": null
+    },
+    "run": 3,
+    "language": "en",
+    "answer_language": "en",
+    "answer_matches_saved": null,
+    "language_ok": true
+  }
+]

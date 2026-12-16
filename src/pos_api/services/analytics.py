@@ -50,7 +50,7 @@ from pos_api.db.models import (
     User,
 )
 from pos_api.errors import Invalid
-from pos_api.text import matches, normalize, query_words
+from pos_api.text import names, normalize, query_words
 from pos_api.timeutil import day_range, to_local, today
 from pos_api.timeutil import now as local_now
 
@@ -70,8 +70,10 @@ PERIODS = [
     "yesterday",
     "this_week",
     "last_week",
+    "week_before_last",
     "this_month",
     "last_month",
+    "month_before_last",
     "last_7_days",
     "last_30_days",
     "last_90_days",
@@ -79,6 +81,10 @@ PERIODS = [
     "all_time",
 ]
 DEFAULT_PERIOD = "last_30_days"
+
+
+_WEEKLY = {"2_weeks_ago", "two_weeks_ago", "week_before_last"}
+_MONTHLY = {"2_months_ago", "two_months_ago", "month_before_last"}
 
 
 def resolve_period(
@@ -106,6 +112,11 @@ def resolve_period(
         return monday, t, label
     if key == "last_week":
         return monday - timedelta(days=7), monday - timedelta(days=1), label
+    if key in _WEEKLY:
+        return monday - timedelta(days=14), monday - timedelta(days=8), "week_before_last"
+    if key in _MONTHLY:
+        last = (first - timedelta(days=1)).replace(day=1) - timedelta(days=1)
+        return last.replace(day=1), last, "month_before_last"
     if key == "this_month":
         return first, t, label
     if key == "last_month":
@@ -119,6 +130,8 @@ def resolve_period(
         days = int(key[5:-5])
         if not 1 <= days <= 3660:
             raise Invalid("last_N_days: N must be between 1 and 3660.")
+        if days == 1:  # sent for "yesterday", and an empty today was the answer
+            raise Invalid("last_1_days is not clear: use 'yesterday' or 'today'.")
         return t - timedelta(days=days - 1), t, label
     raise Invalid(
         f"Unknown period '{period}'. Use one of: {', '.join(PERIODS)}, last_N_days (e.g. "
@@ -243,6 +256,7 @@ source:text:who took the order: in_store, phone, website, mobile_app, yemeksepet
 status:text:open, paid, cancelled
 table_name:text:dining table (dine-in only)
 area:text:Hall, Garden, Terrace
+staff_id:int:staff.staff_id of who took the order
 staff:text:waiter or cashier who took the order
 courier:text:own courier who delivered it (empty = the marketplace's courier)
 customer_id:int:customers.customer_id
@@ -287,6 +301,7 @@ staff:text:who took the order
 customer_id:int:customers.customer_id
 customer:text:customer name; two customers can share a name, customer_id tells them apart
 customer_type:text:registered or guest
+item_id:int:menu.item_id
 item:text:menu item
 category:text:menu category
 station:text:kitchen station: grill, oven, hot, cold, dessert, bar
@@ -355,11 +370,13 @@ has_options:bool:has options such as spice level
         ),
     ),
     "recipes": (
-        "Ingredients of one portion of each menu item.",
+        "Ingredients of one portion of each menu item: which dishes use an ingredient.",
         _cols(
             """
+item_id:int:menu.item_id
 item:text:menu item
 category:text:menu category
+ingredient_id:int:ingredients.ingredient_id
 ingredient:text:ingredient
 quantity:number:amount per portion
 unit:text:kg, piece, bunch
@@ -392,6 +409,7 @@ supplier:text:who supplies it
             "movement_id:int:ledger row\n"
             + WHEN
             + """
+ingredient_id:int:ingredients.ingredient_id
 ingredient:text:ingredient
 unit:text:kg, piece, bunch
 reason:text:sale, purchase, waste, adjustment, returned
@@ -409,6 +427,7 @@ note:text:e.g. 'Emergency purchase (supplier delay)'
             "shift_id:int:shift id\n"
             + WHEN
             + """
+staff_id:int:staff.staff_id
 staff:text:staff member
 role:text:waiter, cashier, manager, chef, courier
 clock_in:text:local time
@@ -485,7 +504,10 @@ source:text:who took the order
         ),
     ),
     "payments": (
-        "One row per payment (an order paid half cash, half card has two).",
+        (
+            "One row per payment by a guest (an order paid half cash, half card has two). What the "
+            "restaurant paid its suppliers: stock_movements with reason = 'purchase', column value."
+        ),
         _cols(
             "payment_id:int:payment id\norder_id:int:orders.order_id\n"
             + WHEN
@@ -657,6 +679,7 @@ class Data:
                     "status": _enum(o.status),
                     "table_name": table,
                     "area": area,
+                    "staff_id": o.staff_id,
                     "staff": self._staff_names.get(o.staff_id),
                     "courier": self._staff_names.get(o.courier_id),
                     "customer_id": o.user_id,
@@ -711,6 +734,7 @@ class Data:
                     **{k: o[k] for k in shared},
                     "order_status": o["status"],
                     **{k: o[k] for k in people},
+                    "item_id": r.menu_item_id,
                     "item": m["item"],
                     "category": m["category"],
                     "station": m["station"],
@@ -823,6 +847,7 @@ class Data:
         rows = self.session.exec(
             select(
                 MenuItem.id,
+                Ingredient.id,
                 Ingredient.name,
                 RecipeItem.quantity,
                 Ingredient.unit,
@@ -834,14 +859,16 @@ class Data:
         ).all()
         return [
             {
+                "item_id": item_id,
                 "item": self._menu[item_id]["item"],
                 "category": self._menu[item_id]["category"],
+                "ingredient_id": ingredient_id,
                 "ingredient": ingredient,
                 "quantity": float(qty),
                 "unit": unit,
                 "cost": round(float(qty) * float(cost), 2),
             }
-            for item_id, ingredient, qty, unit, cost in rows
+            for item_id, ingredient_id, ingredient, qty, unit, cost in rows
         ]
 
     @cached_property
@@ -911,6 +938,7 @@ class Data:
                 {
                     "movement_id": m.id,
                     **_when(m.created_at),
+                    "ingredient_id": m.ingredient_id,
                     "ingredient": ingredient,
                     "unit": unit,
                     "reason": _enum(m.reason),
@@ -940,6 +968,7 @@ class Data:
                 {
                     "shift_id": s.id,
                     **_when(s.clock_in),
+                    "staff_id": s.staff_id,
                     "staff": name,
                     "role": _enum(role),
                     "clock_in": _stamp(s.clock_in),
@@ -1322,8 +1351,121 @@ MAX_GROUP_BY = 3
 MAX_ROWS = 1000
 
 
+# What each table calls the thing it is about: the `name` a query asks it for.
+NAME_COLUMN = {
+    "customers": "customer",
+    "menu": "item",
+    "order_items": "item",
+    "ingredients": "ingredient",
+    "staff": "staff",
+    "dining_tables": "table_name",
+    "suppliers": "supplier",
+    "reservations": "guest_name",
+}
+# Column names models expect, and what they are called here, in order of preference.
+_SYNONYMS = {
+    "item": ("menu_item", "menu_item_name", "item_name", "product", "product_name", "dish"),
+    "item_id": ("menu_item_id", "menu_id", "product_id", "dish_id"),
+    "ingredient": ("ingredient_name",),
+    "customer": ("customer_name", "guest", "client"),
+    "customer_id": ("user_id", "client_id"),
+    "staff": ("staff_name", "waiter", "waiter_name", "server", "employee", "employee_name"),
+    "courier": ("courier_name", "driver"),
+    "supplier": ("supplier_name",),
+    "table_name": ("table", "dining_table"),
+    "category": ("category_name", "menu_category", "item_category"),
+    "options": ("modifiers", "modifier"),
+    "total": ("total_amount", "order_total", "grand_total", "revenue", "amount", "total_price"),
+    "line_total": ("total", "total_price", "revenue", "subtotal", "amount", "line_amount"),
+    "line_profit": ("profit",),
+    "line_cost": ("cost",),
+    "unit_price": ("price", "item_price"),
+    "price": ("unit_price", "sale_price"),
+    "total_spent": ("spent", "total_spend", "revenue", "lifetime_value", "total_revenue"),
+    "orders": ("order_count", "total_orders", "orders_count"),
+    "quantity": ("qty", "amount", "units", "count"),
+    "stock_qty": ("stock", "quantity", "current_stock", "stock_quantity", "qty", "on_hand"),
+    "reorder_level": ("reorder_point", "min_stock", "minimum_stock"),
+    "unit_cost": ("cost", "price", "cost_per_unit", "unit_price"),
+    "party_size": ("guests", "guest_count", "people"),
+    "guest_count": ("guests", "covers", "party_size"),
+    "opened_at": ("created_at", "ordered_at", "order_time", "timestamp"),
+    "date": ("order_date", "day", "created_at", "datetime", "reservation_date"),
+    "void_reason": ("reason",),
+    "hours": ("hours_worked",),
+    "method": ("payment_method",),
+    "payment_method": ("method", "payment_type"),
+    "rating": ("score", "stars"),
+    "hourly_wage": ("wage", "hourly_rate", "salary"),
+    "labor_cost": ("wages", "cost"),
+}
+
+
+def column_for(table: str, name: str) -> str | None:
+    """The column of `table` that a wrong name means, or None if that would be a guess."""
+    columns = [c.name for c in TABLES[table][1]]
+    low = name.lower()
+    if low in columns:
+        return low
+    if low == "name":
+        return NAME_COLUMN.get(table)
+    if low == "id":
+        return columns[0] if columns[0].endswith("_id") else None
+    for column, others in _SYNONYMS.items():
+        if low in others and column in columns:
+            return column
+    if low.endswith("_id"):  # never an id for a name, nor one id for another
+        return None
+    near = get_close_matches(low, [c for c in columns if not c.endswith("_id")], n=2, cutoff=0.8)
+    return near[0] if len(near) == 1 else None
+
+
+def tables_with(name: str) -> list[str]:
+    """Tables that have a column of this name (or of a name it stands for)."""
+    low = name.lower()
+    exact = [t for t, (_, cols) in TABLES.items() if any(c.name == low for c in cols)]
+    if exact or low in ("id", "name"):
+        return exact
+    wanted = next((c for c, others in _SYNONYMS.items() if low in others), None)
+    return tables_with(wanted) if wanted else []
+
+
+TABLE_ALIASES = {"sales": "orders", "sold_items": "order_items"}  # the SQL views
+# Table names models expect, and the table that holds the data here.
+_TABLE_SYNONYMS = {
+    "menu": ("menu_items", "menu_item", "items", "products", "dishes"),
+    "order_items": ("order_lines", "order_item", "order_details", "orderitems"),
+    "orders": ("order",),
+    "recipes": ("recipe_items", "recipe", "recipe_ingredients", "menu_item_ingredients"),
+    "ingredients": ("inventory", "stock", "ingredient"),
+    "customers": ("users", "customer", "guests"),
+    "staff": ("employees", "waiters", "staff_members"),
+    "dining_tables": ("tables", "restaurant_tables", "dining_table"),
+    "reservations": ("bookings", "reservation"),
+    "reviews": ("ratings", "feedback"),
+    "shifts": ("shift", "work_shifts"),
+    "stock_movements": ("inventory_movements", "stock_movement", "movements"),
+    "payments": ("payment",),
+    "expenses": ("expense", "costs"),
+    "refunds": ("refund",),
+    "suppliers": ("supplier", "vendors"),
+}
+
+
+def table_for(name: str) -> str | None:
+    """The table a name stands for, in any case: 'Orders', 'menu_items', 'sales'."""
+    low = name.strip().lower()
+    if low in TABLES:
+        return low
+    if low in TABLE_ALIASES:
+        return TABLE_ALIASES[low]
+    return next((t for t, others in _TABLE_SYNONYMS.items() if low in others), None)
+
+
 def describe(table: str | None = None) -> dict[str, Any]:
     """The data dictionary: tables, their columns and (for analyze) their metrics."""
+    if table is not None:
+        table = table_for(table) or table
     if table is not None and table not in TABLES:
         raise Invalid(f"Unknown table '{table}'. Tables: {', '.join(TABLES)}.")
     names = [table] if table else list(TABLES)
@@ -1370,6 +1512,23 @@ def _suggest(kind: str, value: str, valid: Iterable[str]) -> Invalid:
     return Invalid(f"Unknown {kind} '{value}'.{hint} Valid: {', '.join(valid)}.")
 
 
+def _bound(column: Column, value: Any) -> Any:
+    """A min or max as the column's own type: '18' for an hour is 18."""
+    if value is None:
+        return None
+    if column.kind == "text":
+        return str(value)
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        raise Invalid(f"Filter on '{column.name}' needs a number, got {value!r}.") from None
+
+
+# Shares of these mean nothing: an average of one group is not a part of the whole ("dine-in
+# is 115.9% of the average ticket").
+_NO_SHARE = ("avg_", "median_", "min_", "max_", "revenue_per_", "items_per_")
+
+
 def _matcher(column: Column, wanted: Any, rows: Rows, strict: bool = True) -> Callable[[Any], bool]:
     """How one filter value selects rows; text is matched by name, loosely ('adana' finds
     'Adana Kebab'), and a value that matches nothing is an error that lists what exists."""
@@ -1384,7 +1543,11 @@ def _matcher(column: Column, wanted: Any, rows: Rows, strict: bool = True) -> Ca
         if "not" in wanted:
             inner = _matcher(column, wanted["not"], rows, strict=False)
             tests.append(lambda v: not inner(v))
-        low, high = wanted.get("min"), wanted.get("max")
+        low, high = (_bound(column, wanted.get(end)) for end in ("min", "max"))
+        if low is not None and high is not None and low > high:
+            raise Invalid(
+                f"Filter on '{column.name}': min {low} is above max {high}, so no row can match."
+            )
         if low is not None or high is not None:
             tests.append(
                 lambda v: (
@@ -1394,7 +1557,18 @@ def _matcher(column: Column, wanted: Any, rows: Rows, strict: bool = True) -> Ca
         return lambda v: all(t(v) for t in tests)
 
     values = wanted if isinstance(wanted, list) else [wanted]
+    if not values:
+        raise Invalid(f"Filter on '{column.name}' is an empty list. Leave the filter out for all.")
+    if None in values:  # rows without a value: {'delivery_zone': null}
+        if strict and rows and all(r[column.name] is not None for r in rows):
+            raise Invalid(f"Every row has a {column.name}. Leave the filter out for all rows.")
+        rest = [v for v in values if v is not None]
+        inner = _matcher(column, rest, rows, strict) if rest else lambda v: False
+        return lambda v: v is None or inner(v)
     if column.kind == "bool":
+        unclear = [v for v in values if _key(v) not in ("true", "false", "1", "0", "yes", "no")]
+        if unclear:
+            raise Invalid(f"Filter on '{column.name}' is true or false, got {unclear[0]!r}.")
         truth = {_key(v) in ("true", "1", "yes") if not isinstance(v, bool) else v for v in values}
         return lambda v: bool(v) in truth
     if column.kind in ("int", "number"):
@@ -1426,7 +1600,7 @@ def _matcher(column: Column, wanted: Any, rows: Rows, strict: bool = True) -> Ca
         # ('adana' finds 'Adana Kebab'). Never words alone that name nothing ('portion').
         loose = [k for k in existing if key and key in k]
         if not loose and query_words(str(value)):
-            loose = [k for k, original in existing.items() if matches(str(value), str(original))]
+            loose = [k for k, original in existing.items() if names(str(value), str(original))]
         if not loose and not strict:
             continue
         if not loose:
@@ -1448,6 +1622,10 @@ def _round(value: float | None, digits: int) -> float | int | None:
     return round(value) if digits == 0 else round(value, digits)
 
 
+def _excludes(condition: Any) -> bool:
+    return isinstance(condition, dict) and isinstance(condition.get("not"), str)
+
+
 def aggregate(
     data: Data,
     dataset: str,
@@ -1462,11 +1640,19 @@ def aggregate(
     """Metrics of one dataset, grouped and filtered. Totals cover every filtered row,
     also those cut off by `limit`. A metric named '<metric>_share_pct' is the group's share
     of the total of <metric>."""
+    dataset = table_for(dataset) or dataset
+    if dataset in TABLES and dataset not in METRICS:
+        raise Invalid(
+            f"'{dataset}' has no metrics: read it with query_data, e.g. SELECT * FROM {dataset}. "
+            f"Columns: {', '.join(c.name for c in TABLES[dataset][1])}."
+        )
     if dataset not in METRICS:
         raise _suggest("dataset", dataset, METRICS)
     columns = {c.name: c for c in TABLES[dataset][1]}
     available = METRICS[dataset]
-    group_by = group_by or []
+    counted = {"order_items": "orders", "expenses": "entries"}.get(dataset) or next(iter(available))
+    metrics = [counted if m == "count" and m not in available else m for m in metrics]
+    group_by, metrics = list(dict.fromkeys(group_by or [])), list(dict.fromkeys(metrics))
     filters = dict(filters or {})
 
     if not metrics:
@@ -1477,12 +1663,38 @@ def aggregate(
     for name in metrics:
         base = name.removesuffix("_share_pct")
         if base not in available:
-            raise _suggest(f"metric for {dataset}", name, available)
+            error = _suggest(f"metric for {dataset}", name, available)
+            meant = column_for(dataset, name)
+            if meant:
+                raise Invalid(
+                    f"{error.message} '{meant}' is a column, not a metric: put it in group_by "
+                    "to break a metric down by it. To list rows, use query_data, e.g. "
+                    f"SELECT {meant} FROM {dataset}."
+                )
+            raise error
         if name != base:
+            if base.startswith(_NO_SHARE) or base.endswith("_pct"):
+                raise Invalid(f"'{name}': {base} is an average, it has no shares. Use {base}.")
             shares[name] = base
     for name in [*group_by, *filters]:
         if name not in columns:
-            raise _suggest(f"column of {dataset}", name, columns)
+            error = _suggest(f"column of {dataset}", name, columns)
+            others = [t for t in tables_with(name) if t != dataset]
+            if others and not column_for(dataset, name):
+                own = [t for t in others if t in METRICS]
+                if "stock_movements" in own:  # what was bought, not what is on the shelf
+                    own = ["stock_movements"]
+                use = f"dataset='{own[0]}' if the question is about that, or " if own else ""
+                raise Invalid(
+                    f"{error.message} That is a column of {', '.join(others)}: {use}join it to "
+                    f"{dataset} with query_data (describe_data shows the columns)."
+                )
+            if meant := column_for(dataset, name):
+                raise Invalid(
+                    f"Unknown column of {dataset} '{name}'. Did you mean {meant}? "
+                    f"{dataset} calls it '{meant}': send that."
+                )
+            raise error
 
     everything = rows = data.table(dataset)
     applied = dict(filters)
@@ -1552,7 +1764,40 @@ def aggregate(
         {k: (_round(v, digits[k]) if k in digits else v) for k, v in row.items()}
         for row in result[:limit]
     ]
+    notes = {}
+    if dataset in ("orders", "order_items") and "staff" in (*group_by, *filters):
+        notes["note"] = (
+            "staff = the waiter or cashier who took the order. Who cooked a dish is not recorded."
+        )
+    sliced = {*group_by, *filters}
+    by_customer = any(c.startswith("customer") for c in sliced)
+    whole_bill = not sliced & {"item", "item_id", "category", "station", "options", "note"}
+    if (
+        dataset == "order_items"
+        and by_customer
+        and whole_bill
+        and {"quantity", "revenue"} & {*metrics}
+    ):
+        # "How many orders has Lisa Thomas placed, and how much did she spend?" was answered
+        # with her 101 items, and with 21,035 of lines for the 20,794 she paid
+        notes["note"] = (
+            "These are items: quantity = units, not orders, and revenue = the lines before any "
+            "discount on the bill. How many orders a customer placed and what they paid: "
+            "dataset='orders', metrics=['orders', 'revenue']."
+        )
+    excluded = filters.get("category") or filters.get("item")
+    if dataset == "order_items" and "orders" in metrics and _excludes(excluded):
+        # "How many orders had no beverage?" was answered 754 of 756 (right: 50)
+        column = "category" if filters.get("category") else "item"
+        value = str(excluded["not"]).replace("'", "''")
+        notes["note"] = (
+            f"orders = orders with at least one line of another {column}; most of them have a "
+            f"'{value}' line too. Orders without any: query_data with SELECT COUNT(*) FROM sales "
+            "WHERE order_id NOT IN (SELECT order_id FROM sold_items WHERE "
+            f"{column} = '{value}'), and the same period."
+        )
     return {
+        **notes,
         "dataset": dataset,
         "group_by": group_by,
         "filters": applied,

@@ -9,6 +9,7 @@ Percentages are of revenue as sold (VAT included), the same base `aggregate` use
 number here never disagrees with one from there.
 """
 
+import re
 from collections import Counter, defaultdict
 from datetime import date, datetime, timedelta
 from itertools import combinations
@@ -155,7 +156,7 @@ def _kpis(data: Data, days: int) -> dict[str, float | None]:
         "revenue_ex_tax": _r(revenue - tax),
         "food_cost": _r(food_cost),
         "food_cost_pct": _pct(food_cost, revenue),
-        "marketplace_commission": _r(commission),
+        "all_marketplaces_commission": _r(commission),
         "labor_cost": _r(labor),
         "labor_cost_pct": _pct(labor, revenue),
         "labor_hours": _r(hours, 1),
@@ -231,7 +232,7 @@ def overview(
                 "revenue_ex_tax",
                 "food_cost",
                 "food_cost_pct",
-                "marketplace_commission",
+                "all_marketplaces_commission",
                 "labor_cost",
                 "labor_cost_pct",
                 "prime_cost",
@@ -314,7 +315,7 @@ def overview(
     out["notes"] = [
         "Percentages are of revenue (VAT included).",
         (
-            "operating_profit = revenue - tax - food_cost - marketplace_commission - labor_cost "
+            "operating_profit = revenue - tax - food_cost - all_marketplaces_commission - labor_cost "
             "- expenses - waste - refunds."
         ),
         "prime_cost = food_cost + labor_cost.",
@@ -481,6 +482,8 @@ CUSTOMER_SORTS = ["total_spent", "orders", "avg_ticket", "last_order"]
 
 def _find_customer(data: Data, wanted: str) -> Row:
     people = data.customers
+    if stated := re.fullmatch(r".*\bid\s*[:=#]?\s*(\d+)\W*", wanted, re.IGNORECASE):
+        wanted = stated[1]  # "Jennifer Lee, id 238"
     if wanted.strip().isdigit():
         found = [c for c in people if c["customer_id"] == int(wanted)]
         if not found:
@@ -497,11 +500,14 @@ def _find_customer(data: Data, wanted: str) -> Row:
         )
     if len(found) > 1:
         found.sort(key=lambda c: c["orders"], reverse=True)
-        names = ", ".join(f"{c['customer']} (id {c['customer_id']})" for c in found[:12])
+        names = ", ".join(
+            f"{c['customer']} (id {c['customer_id']}, {c['orders']} orders)" for c in found[:12]
+        )
         more = f" and {len(found) - 12} more" if len(found) > 12 else ""
         raise Invalid(
-            f"{len(found)} customers match '{wanted}': {names}{more}. Ask which one, then "
-            "pass the full name or the id."
+            f"{len(found)} customers match '{wanted}': {names}{more}. They are "
+            "different people: do not pick one yourself. Ask the user which one (tell them how "
+            "many there are), then pass customer='<id>'."
         )
     return found[0]
 
