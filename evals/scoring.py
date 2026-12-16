@@ -220,6 +220,10 @@ def canonical_args(tool: str, args: dict[str, Any], resolver: Resolver) -> dict[
         for key in DATE_ARGS:
             if key in args:
                 args[key] = resolve_day(args[key], today())
+    if tool == "get_menu_item" and isinstance(args.get("name"), str):
+        hits = find_item(resolver.menu()[0], args["name"])
+        if len(hits) == 1:
+            args["menu_item_id"] = hits[0]["id"]
     named = None
     if isinstance(args.get("table_name"), str):
         named = next(

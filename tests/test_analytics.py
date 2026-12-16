@@ -1,6 +1,6 @@
 """The analytics layer: analytic tables, the aggregation engine, read-only SQL, dashboards."""
 
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 
 import pytest
 from sqlmodel import func, select
@@ -183,7 +183,7 @@ def test_voided_and_cancelled_rows_are_reachable_by_filtering_status(client):
 @pytest.mark.parametrize(
     ("body", "expected"),
     [
-        ({"dataset": "sales", "metrics": ["revenue"]}, "Unknown dataset 'sales'"),
+        ({"dataset": "invoices", "metrics": ["revenue"]}, "Unknown dataset 'invoices'"),
         ({"dataset": "orders", "metrics": ["revenu"]}, "Did you mean revenue"),
         ({"dataset": "orders", "metrics": []}, "at least one metric"),
         (
@@ -372,7 +372,7 @@ def test_overview_is_one_consistent_profit_and_loss(client):
         pl["revenue"]
         - pl["tax"]
         - pl["food_cost"]
-        - pl["marketplace_commission"]
+        - pl["all_marketplaces_commission"]
         - pl["labor_cost"]
         - pl["expenses"]
         - pl["waste"]
@@ -758,3 +758,333 @@ def test_the_overview_says_why_discounts_were_given(client):
     reasons = overview["discounts_by_reason"]
     assert reasons and {"discount_reason", "orders", "discounts"} <= set(reasons[0])
     assert round(sum(r["discounts"] for r in reasons), 2) == overview["sales"]["discounts"]
+
+
+# --------------------------------------------------------------------------- #
+# SQL with guessed names
+# --------------------------------------------------------------------------- #
+
+
+def error(response):
+    assert response.status_code == 422, response.text
+    return response.json()["detail"]
+
+
+def test_every_guessed_name_is_put_right_in_one_answer(client):
+    """SQLite names one wrong column at a time. The model got the column lists with the
+    first, resent the same statement four times and said recipes are not recorded."""
+    text = error(
+        sql(
+            client,
+            "SELECT menu.item FROM menu JOIN recipes ON menu.id = recipes.menu_item_id "
+            "JOIN ingredients ON recipes.ingredient_id = ingredients.id "
+            "WHERE ingredients.name = 'Flatbread'",
+        )
+    )
+    for wrong in ("ingredients.name", "menu.id", "recipes.menu_item_id", "ingredients.id"):
+        assert f"no column {wrong}, " in text
+    fixed = text.split("send it: ")[1]
+    used = sql(client, "SELECT DISTINCT item FROM recipes WHERE ingredient = 'Flatbread'").json()
+    assert sql(client, fixed).json()["rows"] == used["rows"] != []
+
+
+@pytest.mark.parametrize(
+    ("text", "fixed"),
+    [
+        (
+            "SELECT mi.name FROM menu_items mi WHERE mi.name = 'mi.name of menu_items'",
+            "SELECT mi.item FROM menu mi WHERE mi.item = 'mi.name of menu_items'",
+        ),
+        ("SELECT name FROM employees", "SELECT staff FROM staff"),
+        (
+            "SELECT waiter_name, SUM(revenue) FROM sales GROUP BY 1",
+            "SELECT staff, SUM(total) FROM sales GROUP BY 1",
+        ),
+        (
+            "SELECT s.name FROM shifts AS x JOIN staff AS s ON s.id = x.staff_id",
+            "SELECT s.staff FROM shifts AS x JOIN staff AS s ON s.staff_id = x.staff_id",
+        ),
+    ],
+)
+def test_a_guessed_name_comes_back_as_a_query_that_runs(client, text, fixed):
+    assert error(sql(client, text)).endswith("send it: " + fixed)
+    assert sql(client, fixed).status_code == 200
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("SELECT item FROM menu WHERE uses_flatbread = 1", "no column uses_flatbread in menu"),
+        ("SELECT comment FROM orders", "It is a column of reviews"),
+        ("SELECT m.item FROM menu i", "'m' in m.item is not a table of this query"),
+        ("SELECT * FROM invoices", "no table 'invoices'"),
+        ("SELECT table_id FROM reservations", "has no such id. Join on the name"),
+    ],
+)
+def test_a_name_that_would_be_a_guess_is_not_put_right(client, text, expected):
+    detail = error(sql(client, text))
+    assert expected in detail and "send it" not in detail
+
+
+def test_ids_join_the_tables(client):
+    for left, right, key in (
+        ("recipes", "menu", "item_id"),
+        ("recipes", "ingredients", "ingredient_id"),
+        ("order_items", "menu", "item_id"),
+        ("stock_movements", "ingredients", "ingredient_id"),
+        ("shifts", "staff", "staff_id"),
+    ):
+        name = key.removesuffix("_id")
+        rows = sql(
+            client,
+            f"SELECT COUNT(*) AS n, SUM(a.{name} = b.{name}) AS same, "
+            f"(SELECT COUNT(*) FROM {left}) AS every FROM {left} a JOIN {right} b USING ({key})",
+        ).json()["rows"]
+        assert rows[0]["n"] == rows[0]["same"] == rows[0]["every"] > 0, (left, right)
+
+
+def test_comment_marks_inside_text_are_text(client):
+    rows = sql(client, "SELECT 'a -- b /* c */' AS x FROM menu LIMIT 1").json()["rows"]
+    assert rows == [{"x": "a -- b /* c */"}]
+
+
+def test_sql_over_every_status_says_so(client):
+    assert "cancelled" in sql(client, "SELECT SUM(total) AS t FROM orders").json()["note"]
+    for text in (
+        "SELECT SUM(total) AS t FROM sales",
+        "SELECT status, SUM(total) AS t FROM orders GROUP BY 1",
+        "SELECT COUNT(*) AS n FROM menu",
+    ):
+        assert "note" not in sql(client, text).json()
+
+
+def test_analyze_sends_a_list_question_to_sql(client):
+    detail = error(query(client, dataset="menu", metrics=["name"]))
+    assert "SELECT item FROM menu" in detail
+    detail = error(query(client, dataset="recipes", metrics=["items"]))
+    assert "SELECT * FROM recipes" in detail and "ingredient_id" in detail
+    detail = error(
+        query(client, dataset="menu", metrics=["items"], filters={"ingredient": "Flatbread"})
+    )
+    assert "a column of recipes" in detail
+
+
+def test_the_sql_views_are_names_everywhere(client):
+    sales = query(client, dataset="sales", metrics=["revenue"]).json()
+    orders = query(client, dataset="orders", metrics=["revenue"]).json()
+    assert sales["totals"] == orders["totals"]
+    assert (
+        "order_items"
+        in client.get("/analytics/schema", params={"table": "sold_items"}).json()["tables"]
+    )
+
+
+# --------------------------------------------------------------------------- #
+# Calls that ran and answered something else
+# --------------------------------------------------------------------------- #
+
+
+@pytest.mark.parametrize(
+    ("filters", "expected"),
+    [
+        ({"total": {"min": "abc"}}, "needs a number"),
+        ({"total": {"min": 500, "max": 100}}, "no row can match"),
+        ({"is_late": "maybe"}, "true or false"),
+        ({"channel": []}, "empty list"),
+        ({"channel": None}, "Every row has a channel"),
+        ({"table_name": "Hall 99"}, "No rows have table_name"),
+    ],
+)
+def test_a_filter_that_cannot_mean_anything_is_refused(client, filters, expected):
+    detail = error(query(client, dataset="orders", metrics=["orders"], filters=filters))
+    assert expected in detail
+
+
+def test_filters_take_text_numbers_and_empty_values(client):
+    def orders(**filters):
+        r = query(client, dataset="orders", metrics=["orders"], filters=filters)
+        return r.json()["totals"]["orders"]
+
+    assert orders(hour={"min": "18"}) == orders(hour={"min": 18}) > 0
+    assert orders(delivery_zone=None) + orders(delivery_zone={"not": None}) == orders()
+
+
+def test_an_average_has_no_shares(client):
+    body = {"dataset": "orders", "metrics": ["avg_ticket_share_pct"], "group_by": ["channel"]}
+    assert "it has no shares" in error(query(client, **body))
+
+
+def test_the_week_before_last_has_a_name(client):
+    def days(period):
+        r = client.get("/analytics/period", params={"period": period}).json()
+        return date.fromisoformat(r["date_from"]), date.fromisoformat(r["date_to"])
+
+    start, end = days("week_before_last")
+    assert (end - start).days == 6 and end + timedelta(days=1) == days("last_week")[0]
+    start, end = days("month_before_last")
+    assert start.day == 1 and end + timedelta(days=1) == days("last_month")[0]
+
+
+@pytest.mark.parametrize(
+    ("text", "note"),
+    [
+        ("SELECT COUNT(*) AS n FROM sales WHERE channel = 'dine_in'", "delivery, dineIn, pickup"),
+        ("SELECT COUNT(*) AS n FROM sales s WHERE s.channel IN ('dineIn', 'web')", "= 'web'"),
+        ("SELECT COUNT(*) AS n FROM sales WHERE weekday = 5", "Friday"),
+        (
+            "SELECT SUM(o.total) AS t FROM sales o JOIN sold_items i ON i.order_id = o.order_id",
+            "WRONG TOTAL",
+        ),
+        (
+            "SELECT COUNT(*) AS n FROM sales WHERE opened_at BETWEEN '2026-01-01' AND '2026-01-31'",
+            "the last day is left out",
+        ),
+    ],
+)
+def test_sql_that_runs_but_means_something_else_says_so(client, text, note):
+    assert note in sql(client, text).json()["note"]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "SELECT COUNT(*) AS n FROM sales WHERE channel = 'DINEIN' AND weekday = 'monday'",
+        "SELECT SUM(i.line_total) AS t FROM sales o JOIN sold_items i ON i.order_id = o.order_id",
+        "SELECT COUNT(*) AS n FROM sales WHERE date BETWEEN '2026-01-01' AND '2026-01-31'",
+        "SELECT SUM(total) AS t FROM sales WHERE order_id IN (SELECT order_id FROM sold_items)",
+    ],
+)
+def test_sql_that_is_right_gets_no_note(client, text):
+    result = sql(client, text)
+    assert result.status_code == 200 and "note" not in result.json()
+
+
+def test_sql_columns_of_one_name_are_both_in_the_answer(client):
+    result = sql(client, "SELECT a.item, b.item FROM menu a JOIN menu b LIMIT 2").json()
+    assert result["columns"] == ["item", "item_2"]
+    assert result["rows"][1]["item"] != result["rows"][1]["item_2"]
+
+
+def test_a_quoted_wrong_column_is_not_text(client):
+    assert "menu calls it item" in error(sql(client, 'SELECT "name", price FROM menu'))
+    rows = sql(client, 'SELECT item FROM menu WHERE item = "Lahmacun"').json()["rows"]
+    assert rows == [{"item": "Lahmacun"}]
+
+
+def test_sql_now_is_the_restaurants_clock(client, monkeypatch):
+    """At 01:30 in Istanbul it is still yesterday in UTC, SQLite's clock."""
+    night = datetime(2026, 3, 5, 1, 30)
+    monkeypatch.setattr(sqlquery, "local_now", lambda: night)
+    result = sql(
+        client,
+        "SELECT date('now') AS a, date('now', 'localtime') AS b, CURRENT_DATE AS c, "
+        "'current_date' AS d FROM menu LIMIT 1",
+    ).json()
+    assert result["rows"] == [
+        {"a": "2026-03-05", "b": "2026-03-05", "c": "2026-03-05", "d": "current_date"}
+    ]
+
+
+def test_sql_survives_blobs_huge_text_and_code_fences(client):
+    assert sql(client, "SELECT x'00ff' AS b FROM menu LIMIT 1").json()["rows"] == [{"b": "00ff"}]
+    assert "too big" in error(sql(client, "SELECT randomblob(900000000) FROM menu"))
+    fenced = sql(client, "```sql\nSELECT item FROM menu LIMIT 1;\n```")
+    assert fenced.json()["row_count"] == 1
+
+
+def test_table_names_are_found_in_any_spelling(client):
+    for said, table in (("Orders", "orders"), ("menu_items", "menu"), ("Tables", "dining_tables")):
+        found = client.get("/analytics/schema", params={"table": said}).json()["tables"]
+        assert list(found) == [table]
+
+
+def test_a_table_that_does_not_exist_is_not_another_one(client):
+    """'Garden 99' listed the bookings of every Garden."""
+    r = client.get("/reservations", params={"table": "Garden 99"})
+    assert "No table matches 'Garden 99'" in error(r)
+    assert client.get("/reservations", params={"table": "garden"}).status_code == 200
+
+
+def test_a_column_of_the_subquery_is_not_one_of_the_query_around_it(client):
+    """The model sent this five times: the error said "no column ingredient_id, ingredients
+    calls it ingredient_id", and it answered that recipes are not recorded."""
+    for column in ("ingredient_id", "ingredient"):
+        sql = (
+            f"SELECT item FROM sold_items WHERE {column} IN "
+            f"(SELECT {column} FROM ingredients WHERE ingredient = 'Flatbread') GROUP BY item"
+        )
+        answer = client.post("/analytics/sql", json={"sql": sql})
+        assert answer.status_code == 422
+        detail = answer.json()["detail"]
+        assert f"order_items has no column {column}" in detail
+        assert "The table with both item and" in detail and "is recipes(" in detail
+        assert "calls it" not in detail
+
+
+def test_units_per_customer_are_not_presented_as_orders(client):
+    query = {"dataset": "order_items", "metrics": ["quantity"], "group_by": ["customer"]}
+    assert "not orders" in client.post("/analytics/query", json=query).json()["note"]
+    query["group_by"] = ["item"]
+    assert "note" not in client.post("/analytics/query", json=query).json()
+
+
+def test_days_counted_back_the_wrong_way_still_mean_those_days(client):
+    """DATE('-29') is NULL in SQLite: no row, no error, and "0 refunds in the last 30 days"."""
+
+    def count(condition):
+        sql = f"SELECT COUNT(*) AS n FROM orders WHERE {condition}"
+        return client.post("/analytics/sql", json={"sql": sql}).json()["rows"][0]["n"]
+
+    right = count("date >= date(today(), '-3 days')")
+    assert right > 0
+    for start in (
+        "DATE('-3')",
+        "DATE('-3 days')",
+        "DATE('-3', today())",
+        "date(today(), '-3')",
+        "date('now', '-3 days')",
+        "date('today', '-3 days')",
+    ):
+        assert count(f"date >= {start} AND date <= DATE('today')") == right, start
+    assert count("date = date('yesterday')") == count("date = date(today(), '-1 days')") > 0
+
+
+def test_orders_without_a_category_are_not_orders_with_another_one(client):
+    query = {
+        "dataset": "order_items",
+        "metrics": ["orders"],
+        "filters": {"category": {"not": "Beverages"}},
+    }
+    assert "NOT IN" in client.post("/analytics/query", json=query).json()["note"]
+
+
+def test_a_customers_spending_is_read_from_the_bills(client):
+    query = {"dataset": "order_items", "metrics": ["orders", "revenue"], "group_by": ["customer"]}
+    assert "dataset='orders'" in client.post("/analytics/query", json=query).json()["note"]
+    query["filters"] = {"item": "Adana Kebab"}  # what they spent on one item is in the lines
+    assert "note" not in client.post("/analytics/query", json=query).json()
+
+
+def test_count_and_last_1_days(client):
+    query = {"dataset": "customers", "metrics": ["count"]}
+    assert client.post("/analytics/query", json=query).json()["totals"]["customers"] > 0
+    answer = client.get("/analytics/overview", params={"period": "last_1_days"})
+    assert answer.status_code == 422 and "yesterday" in answer.json()["detail"]
+
+
+def test_a_wrong_name_leads_to_the_right_one_and_not_to_giving_up(client):
+    def sql(column):
+        query = {"sql": f"SELECT COUNT(*) FROM customers WHERE {column} = 1"}
+        return client.post("/analytics/sql", json=query).json()["detail"]
+
+    assert "Is it orders" in sql("orders_paid") and "not recorded" not in sql("orders_paid")
+    assert "not recorded" in sql("age")
+
+    def query(dataset, metric, **more):
+        body = {"dataset": dataset, "metrics": [metric], **more}
+        return client.post("/analytics/query", json=body).json()["detail"]
+
+    assert "calls it 'category'" in query(
+        "order_items", "orders", filters={"item_category": "Beverages"}
+    )
+    assert "dataset='stock_movements'" in query("payments", "amount", group_by=["supplier"])

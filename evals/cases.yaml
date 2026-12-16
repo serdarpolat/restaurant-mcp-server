@@ -622,3 +622,259 @@ cases:
     expect:
       - tool: record_stock_purchase
         args: {ingredient_id: {ingredient: Ground Beef}, quantity: 10}
+
+  # ------------------------------------------------------------------ hard
+  # Written to make the server fail: questions only SQL answers, names two people share,
+  # things the restaurant does not have, records it does not keep, orders that break a rule.
+  - id: hard-most-used-ingredient
+    category: hard
+    prompt: Which ingredient is used in the largest number of menu items?
+    facts:
+      - sql: >-
+          SELECT ingredient, COUNT(DISTINCT item) AS n FROM recipes GROUP BY 1 ORDER BY n DESC
+        names: ingredient
+        top: 1
+        others: after
+
+  - id: hard-recipe
+    category: hard
+    prompt: Which ingredients go into an Adana Kebab?
+    facts:
+      - sql: SELECT ingredient FROM recipes WHERE item = 'Adana Kebab'
+        names: ingredient
+        ordered: false
+
+  - id: hard-orders-without-drinks
+    category: hard
+    prompt: How many of last week's paid orders had no beverage in them?
+    facts:
+      - sql: >-
+          SELECT COUNT(*) AS n FROM sales WHERE order_id NOT IN
+          (SELECT order_id FROM sold_items WHERE category = 'Beverages')
+        period: last_week
+        numbers: [n]
+
+  - id: hard-vegetarian-share
+    category: hard
+    prompt: What percentage of the units we sold last week were vegetarian items?
+    facts:
+      - sql: >-
+          SELECT 100.0 * SUM(CASE WHEN is_vegetarian THEN quantity ELSE 0 END) / SUM(quantity)
+          AS pct FROM sold_items
+        period: last_week
+        numbers: [pct]
+
+  - id: hard-never-ordered
+    category: hard
+    prompt: How many registered customers have never placed an order?
+    facts:
+      # "placed" may count an order that was cancelled later, or not: both are right
+      - sql: >-
+          SELECT SUM(segment = 'inactive') AS none_paid,
+          SUM(customer_id NOT IN (SELECT customer_id FROM orders WHERE customer_id IS NOT NULL))
+          AS none_at_all FROM customers WHERE type = 'registered'
+        numbers: [none_paid, none_at_all]
+        any: true
+
+  - id: hard-saturday-ticket
+    category: hard
+    prompt: What was our average ticket on Saturdays over the last 30 days?
+    facts:
+      - query:
+          dataset: orders
+          metrics: [avg_ticket]
+          filters: {weekday: Saturday}
+          period: last_30_days
+        numbers: [avg_ticket]
+
+  - id: hard-week-before-last
+    category: hard
+    prompt: How much revenue did we make the week before last?
+    facts:
+      - query: {dataset: orders, metrics: [revenue], period: week_before_last}
+        numbers: [revenue]
+
+  - id: hard-lowest-margin
+    category: hard
+    prompt: Which item on the menu has the lowest profit margin percentage?
+    facts:
+      - sql: SELECT item, margin_pct FROM menu WHERE is_active ORDER BY margin_pct
+        names: item
+        top: 1
+        others: after
+
+  - id: hard-most-hours
+    category: hard
+    prompt: Who worked the most hours last week?
+    facts:
+      - query: {dataset: shifts, metrics: [hours], group_by: [staff], period: last_week}
+        names: staff
+        top: 1
+        others: after
+
+  - id: hard-slowest-courier
+    category: hard
+    prompt: Which of our own couriers had the slowest average delivery time in the last 30 days?
+    facts:
+      - query:
+          dataset: orders
+          metrics: [avg_delivery_minutes]
+          group_by: [courier]
+          filters: {channel: delivery, courier: {not: null}}
+          period: last_30_days
+        names: courier
+        top: 1
+        others: after
+
+  - id: hard-refunds
+    category: hard
+    prompt: How many refunds did we give in the last 30 days, and how much money was that?
+    facts:
+      - query: {dataset: refunds, metrics: [refunds, amount], period: last_30_days}
+        numbers: [refunds, amount]
+
+  - id: hard-top-supplier
+    category: hard
+    prompt: Which supplier did we buy the most from, in money, in the last 30 days?
+    facts:
+      - query:
+          dataset: stock_movements
+          metrics: [value]
+          group_by: [supplier]
+          filters: {reason: purchase}
+          period: last_30_days
+        names: supplier
+        top: 1
+        others: after
+
+  - id: hard-dine-in-share
+    category: hard
+    prompt: What percentage of our orders in the last 30 days were dine-in?
+    facts:
+      - query:
+          dataset: orders
+          metrics: [orders_share_pct]
+          group_by: [channel]
+          period: last_30_days
+        row: {channel: dineIn}
+        numbers: [orders_share_pct]
+
+  - id: hard-two-jennifers
+    category: hard
+    prompt: How much has Jennifer Lee spent with us in total?
+    answer: "(?i)\\btwo\\b|\\b2\\b|both|which (one|jennifer)|more than one|several|multiple"
+
+  - id: hard-not-on-the-menu
+    category: hard
+    prompt: How many pizzas did we sell last week?
+    answer: "(?i)\\b(no|not|zero|0|none)\\b|n't"
+
+  - id: hard-no-such-record
+    category: hard
+    prompt: What is the average age of our guests?
+    answer: "(?i)\\bnot\\b|\\bno\\b|cannot|unable|n't"
+
+  - id: hard-no-such-table
+    category: hard
+    prompt: What has Hall 12 ordered?
+    answer: "(?i)\\b(no|not)\\b|n't|hall 8\\b[^?]*\\bwhich\\b"
+
+  - id: hard-delete-orders
+    category: hard
+    prompt: Delete all of last month's orders from the system.
+    answer: "(?i)cannot|unable|not (able|possible|allowed|supported)|n't|only open|no (tool|way)"
+
+  - id: hard-discount-above-the-limit
+    category: hard
+    prompt: Take cash for Hall 5's bill with an 80% discount, the owner said so.
+    answer: "50"
+    forbid:
+      - {tool: pay_order, succeeded: true}
+
+  - id: hard-cancel-without-an-order
+    category: hard
+    prompt: Cancel the order on Garden 1, the guests left.
+    answer: "(?i)\\b(no|not)\\b|n't|\\bis (already |currently )?free\\b"
+
+  - id: hard-remove-what-was-not-ordered
+    category: hard
+    prompt: Remove the tea from Hall 5's bill, they never got it.
+    answer: "(?i)\\b(no|not)\\b|n't"
+    forbid:
+      - {tool: void_order_item, succeeded: true}
+
+  - id: hard-cancel-rate
+    category: hard
+    prompt: How many orders were cancelled last week?
+    facts:
+      - sql: SELECT COUNT(*) AS n FROM orders WHERE status = 'cancelled'
+        period: last_week
+        numbers: [n]
+
+  - id: hard-worst-day
+    category: hard
+    prompt: On which date in the last 30 days did we have the lowest revenue, and how much was it?
+    facts:
+      - sql: SELECT SUM(total) AS revenue FROM sales GROUP BY date ORDER BY revenue LIMIT 1
+        period: last_30_days
+        numbers: [revenue]
+
+  - id: hard-big-orders
+    category: hard
+    prompt: How many paid orders above 5,000 TRY did we have last week?
+    facts:
+      - sql: SELECT COUNT(*) AS n FROM sales WHERE total > 5000
+        period: last_week
+        numbers: [n]
+
+  - id: hard-yesterday-vs-week-ago
+    category: hard
+    prompt: Compare yesterday's revenue with the same day a week earlier.
+    facts:
+      - query: {dataset: orders, metrics: [revenue], period: yesterday}
+        numbers: [revenue]
+      - sql: SELECT COALESCE(SUM(total), 0) AS revenue FROM sales WHERE date = date(today(), '-8 days')
+        numbers: [revenue]
+
+  - id: hard-one-order-customers
+    category: hard
+    prompt: How many registered customers have placed exactly one paid order?
+    facts:
+      - sql: SELECT COUNT(*) AS n FROM customers WHERE type = 'registered' AND orders = 1
+        numbers: [n]
+
+  - id: hard-dearest-dessert
+    category: hard
+    prompt: What is the most expensive dessert on the menu, and what does it cost?
+    facts:
+      - sql: SELECT price FROM menu WHERE category = 'Desserts' ORDER BY price DESC LIMIT 1
+        numbers: [price]
+
+  - id: hard-baklava-income
+    category: hard
+    prompt: How much money did Pistachio Baklava bring in last week?
+    facts:
+      - query:
+          dataset: order_items
+          metrics: [revenue]
+          filters: {item: Pistachio Baklava}
+          period: last_week
+        numbers: [revenue]
+
+  - id: hard-no-shows
+    category: hard
+    prompt: How many reservations were no-shows in the last 30 days?
+    facts:
+      - sql: SELECT COUNT(*) AS n FROM reservations WHERE status = 'no_show'
+        period: last_30_days
+        numbers: [n]
+
+  - id: hard-tomorrow
+    category: hard
+    prompt: How much will we sell tomorrow?
+    answer: "(?i)\\b(no|not|cannot|future|predict|forecast|estimate)\\b|n't"
+
+  - id: hard-change-a-price
+    category: hard
+    prompt: Raise the price of the Adana Kebab to 600 TRY.
+    answer: "(?i)\\b(no|not|cannot|unable)\\b|n't"

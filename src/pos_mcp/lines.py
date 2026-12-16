@@ -7,6 +7,7 @@ A line names its item ("Lahmacun") and may carry its id and its options by name 
 """
 
 from datetime import date, timedelta
+from difflib import get_close_matches
 from typing import Any
 
 from pos_api.text import matches, normalize, words
@@ -86,6 +87,13 @@ def resolve_item(menu: list[dict[str, Any]], name: str, menu_item_id: int | None
         return by_name[0]
     if by_name:
         raise LineError(f"'{name}' could be {_names(by_name)}. Ask the user which one.")
+    near = get_close_matches(_key(name), [_key(i["name"]) for i in menu], n=3, cutoff=0.6)
+    if near:  # 'Ayrı' for the ayran the user had said
+        close = " or ".join(f"'{i['name']}'" for i in menu if _key(i["name"]) in near)
+        raise LineError(
+            f"No menu item is called '{name}'. Is it {close}? If that is what the user said, "
+            "send it; else use search_menu."
+        )
     raise LineError(f"No menu item is called '{name}'. Use search_menu.")
 
 

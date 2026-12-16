@@ -39,7 +39,7 @@ from evals.world import Resolver, build_world, sqlite_engine
 
 EVALS_DIR = Path(__file__).parent
 CASES_FILE = EVALS_DIR / "cases.yaml"
-CATEGORY_ORDER = ["report", "analytics", "inventory", "menu", "write", "ask", "approval"]
+CATEGORY_ORDER = ["report", "analytics", "inventory", "menu", "write", "ask", "approval", "hard"]
 
 # Errors that will fail every case the same way: stop instead of burning through the list.
 FATAL_ERRORS = {
@@ -280,6 +280,8 @@ def main() -> None:
         "instructions (the model sees only tool descriptions and results).",
     )
     args = parser.parse_args()
+    for stream in (sys.stdout, sys.stderr):  # 'ı' in a tool error ended a run written to a file
+        stream.reconfigure(encoding="utf-8", errors="replace")
     if args.provider == "anthropic" and not args.model:
         args.model = "claude-sonnet-5-5"
 

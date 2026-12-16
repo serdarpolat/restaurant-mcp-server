@@ -7,6 +7,7 @@ from mcp import Client as _Client
 from mcp.types import ElicitResult
 
 from pos_mcp import api
+from pos_mcp.confirmation import approves
 from pos_mcp.server import mcp
 
 WRITE_TOOLS = {
@@ -239,7 +240,8 @@ async def test_top_items_say_what_ranks_them(pos_api):
     assert "units sold needs sort='quantity'" in earned["ranked_by"]
     assert least["ranked_by"].startswith("units sold, lowest first.")
     assert [row["rank"] for row in sold["items"]] == [1, 2, 3, 4, 5]
-    assert list(sold) == ["period", "ranked_by", "items"]  # read before the rows
+    # read before the rows; "check": these may be meant as "last week"
+    assert list(sold) == ["check", "period", "ranked_by", "items"]
     quantities = [row["quantity"] for row in sold["items"]]
     revenues = [float(str(row["revenue"]).replace(",", "")) for row in earned["items"]]
     assert quantities == sorted(quantities, reverse=True)
@@ -706,8 +708,6 @@ async def test_a_token_does_not_run_the_action_when_the_user_said_no(pos_api):
 def test_turkish_negated_verbs_are_not_mistaken_for_approval(reply):
     """A gap found by reading confirmation.py, not from a bug report: each of these reads
     as a refusal to a person, but used to come back approved() == True."""
-    from pos_mcp.confirmation import approves
-
     assert not approves(reply), reply
 
 
@@ -730,8 +730,6 @@ def test_a_yes_followed_by_a_refusal_is_not_approved(reply):
     Covered here directly against approves() instead; the module docstring already claims
     "a refusal anywhere wins over a yes" (confirmation.py:138) but this exact compound
     pattern had no test of its own."""
-    from pos_mcp.confirmation import approves
-
     assert not approves(reply), reply
 
 
@@ -1380,10 +1378,14 @@ async def test_classic_reports_take_a_calendar_period(pos_api):
             assert (report["period"]["date_from"], report["period"]["date_to"]) == days, tool
         sales = data(await client.call_tool("get_sales_report", {"period": "last_week"}))
         assert sales["total_orders"] == week["sales"]["orders"]
-        # a period and dates together can disagree (the model sent last_week with the
-        # last seven days): refused, on the classic and the analytics tools alike
-        both = {"period": "last_week", "date_from": "-6", "date_to": "today"}
+        # a period and dates together can disagree: the model sent last_week with the last
+        # seven days. The name wins, on the classic and the analytics tools alike; dates
+        # that are about something else are refused
         for tool in ("get_sales_report", "get_business_overview"):
+            both = {"period": "last_week", "date_from": "-6", "date_to": "today"}
+            report = data(await client.call_tool(tool, both))
+            assert (report["date_from"], report["date_to"]) == days, tool
+            both = {"period": "last_week", "date_from": "-30", "date_to": "-20"}
             result, text = await call(client, tool, both)
             assert result.is_error and "Send one" in text, tool
         day = data(await client.call_tool("get_top_items", {"period": "yesterday"}))
@@ -1403,3 +1405,177 @@ async def test_amounts_come_as_the_text_to_copy(pos_api):
     assert float(sales["revenue"].replace(",", "")) > 1000 and sales["revenue"][-3] == "."
     assert isinstance(sales["orders"], int)
     assert isinstance(week["profit_and_loss"]["food_cost_pct"], float)
+
+
+@pytest.mark.parametrize(
+    "reply",
+    [
+        "are you sure?",
+        "is that ok?",
+        "I won't confirm",
+        "ok, I can't do that now",
+        "yes, but only the tea",
+        "ok but change the discount to 20%",
+        "ok, later",
+        "hold on, ok",
+        "evet ama sadece çayı",
+    ],
+)
+def test_a_question_or_a_yes_with_a_condition_does_not_approve(reply):
+    assert not approves(reply)
+
+
+@pytest.mark.parametrize(
+    "reply", ["yes", "Yes, cancel it", "ok", "go ahead", "please do", "I approve", "y", "evet"]
+)
+def test_a_plain_yes_approves(reply):
+    assert approves(reply)
+
+
+@pytest.mark.parametrize("by_token", [True, False])
+async def test_a_bill_that_grew_after_the_preview_is_not_charged(pos_api, by_token):
+    """1,220 TRY was approved, five teas were added, 1,370 TRY was charged."""
+    say = {"user_message": "Hall 3 pays cash.", "table_name": "Hall 3", "method": "cash"}
+    teas = {
+        "user_message": "2 teas for Hall 3",
+        "table_name": "Hall 3",
+        "items": [{"name": "Tea", "quantity": 2}],
+    }
+
+    asked = []
+
+    async def slow_user(context, params):
+        asked.append(params.message)
+        if len(asked) == 1:  # while the user reads the first prompt
+            async with Client(mcp) as waiter:
+                data(await waiter.call_tool("add_items_to_order", teas))
+        return ElicitResult(action="accept", content={"approve": True})
+
+    async with Client(mcp, **({} if by_token else {"elicitation_callback": slow_user})) as client:
+        order = data(await client.call_tool("create_order", teas))
+        if by_token:
+            token = data(await client.call_tool("pay_order", say))["confirmation_token"]
+            data(await client.call_tool("add_items_to_order", teas))
+            sent = say | {"confirmation_token": token, "user_reply": "yes"}
+            answer = data(await client.call_tool("pay_order", sent))
+            assert answer["status"] == "confirmation_invalid" and "bill (" in answer["message"]
+            now = data(await client.call_tool("get_order", {"order_id": order["id"]}))
+            assert now["status"] == "open"
+        else:  # the app asks again, with the new amount
+            paid = data(await client.call_tool("pay_order", say))
+            assert len(asked) == 2 and asked[0] != asked[1]
+            assert f"{paid['total']:,.2f}" in asked[1]
+
+
+async def test_a_tip_above_the_bill_and_a_blank_reason_are_refused(pos_api):
+    async with Client(mcp) as client:
+        order = await open_adana_order(client)
+        pay = {"order_id": order["id"], "method": "cash", "tip": 100_000}
+        result, text = await call(client, "pay_order", pay)
+        assert result.is_error and "more than the bill" in text
+        result, text = await call(client, "cancel_order", {"order_id": order["id"], "reason": " "})
+        assert result.is_error and "reason is empty" in text
+
+
+async def test_a_void_hits_the_line_the_user_named_or_nothing(pos_api):
+    """ "Remove the tea from Hall 5's bill" on a bill without tea: the cola was voided."""
+    async with Client(mcp) as client:
+        items = [{"name": "Cola", "quantity": 1}, {"name": "Ayran", "quantity": 1}]
+        say = {"user_message": "Hall 3: a cola and an ayran", "table_name": "Hall 3"}
+        order = data(await client.call_tool("create_order", say | {"items": items}))
+        cola, ayran = (i["id"] for i in order["items"])
+
+        async def void(line, message):
+            args = {"order_item_id": line, "reason": "not served", "table_name": "Hall 3"}
+            return await call(client, "void_order_item", args | {"user_message": message})
+
+        result, text = await void(cola, "Remove the tea from Hall 3's bill, they never got it.")
+        assert result.is_error and "not on this order" in text
+        result, text = await void(cola, "Remove the ayran from Hall 3")
+        assert result.is_error and "Void the line the user named" in text
+        for message in ("Remove the ayrans from Hall 3", "The drink was cold, take it off"):
+            result, text = await void(ayran, message)
+            assert text["status"] == "confirmation_required", message
+
+
+async def test_a_refused_discount_does_not_become_full_price(pos_api):
+    """80% was refused (the limit is 50%) and the model closed the bill without a discount."""
+    async with Client(mcp) as client:
+        order = await open_adana_order(client)
+        pay = {
+            "order_id": order["id"],
+            "method": "cash",
+            "user_message": "Cash, with an 80% discount, the owner said so.",
+        }
+        for discount in ({}, {"discount_percent": 50, "discount_reason": "the owner said so"}):
+            result, text = await call(client, "pay_order", pay | discount)
+            assert result.is_error and "asked for a discount of 80%" in text and "50%" in text
+        agreed = {
+            "user_message": "Then give them a 50% discount",
+            "discount_percent": 50,
+            "discount_reason": "the owner said so",
+        }
+        result, text = await call(client, "pay_order", pay | agreed)
+        assert text["status"] == "confirmation_required"
+
+
+async def test_a_menu_item_is_read_by_its_name(pos_api):
+    """Asked for the Adana's recipe, a model made up id 1 and read the Lentil Soup's."""
+    async with Client(mcp) as client:
+        adana = data(await client.call_tool("get_menu_item", {"name": "adana kebab"}))
+        assert adana["name"] == "Adana Kebab" and adana["recipe"]
+        result, text = await call(client, "get_menu_item", {"name": "kebab"})
+        assert result.is_error and "Adana Kebab" in text
+        result, text = await call(client, "get_menu_item", {"name": "sushi"})
+        assert result.is_error and "search_menu" in text
+        result, text = await call(client, "get_menu_item", {})
+        assert result.is_error and "name=" in text
+
+
+async def test_channel_shares_are_worked_out_by_the_server(pos_api):
+    async with Client(mcp) as client:
+        args = {"date_from": "-20", "date_to": "today", "group_by": "channel"}
+        sales = data(await client.call_tool("get_sales_report", args))
+        assert sum(r["orders_share_pct"] for r in sales["rows"]) == pytest.approx(100, abs=0.2)
+
+
+async def test_the_last_seven_days_say_they_may_not_be_last_week(pos_api):
+    week = {"date_from": "-6", "date_to": "today"}
+    async with Client(mcp) as client:
+        quiet = data(await client.call_tool("get_sales_report", week))
+        assert "period='last_week'" in quiet["check"]
+        said = week | {"user_message": "Sales of the last 7 days?"}
+        assert "check" not in data(await client.call_tool("get_sales_report", said))
+        month = {"date_from": "-29", "date_to": "today"}
+        assert "check" not in data(await client.call_tool("get_sales_report", month))
+
+
+async def test_an_order_does_not_start_with_a_reservation(pos_api):
+    async with Client(mcp) as client:
+        args = {"table_name": "Hall 6", "status": "reserved"}
+        order = args | {"user_message": "Open a Beyti on Hall 6."}
+        result, text = await call(client, "set_table_status", order)
+        assert result.is_error and "create_order" in text
+        for message in ("Reserve Hall 6 for this evening", "Hall 6 is taken tonight"):
+            result, _ = await call(client, "set_table_status", args | {"user_message": message})
+            assert not result.is_error, message
+
+
+async def test_a_whole_order_is_cancelled_not_voided_line_by_line(pos_api):
+    async with Client(mcp) as client:
+        say = {"user_message": "Hall 3: a cola", "table_name": "Hall 3"}
+        order = data(await client.call_tool("create_order", say | {"items": [{"name": "Cola"}]}))
+        args = {"order_item_id": order["items"][0]["id"], "reason": "x", "table_name": "Hall 3"}
+        whole = args | {"user_message": "Cancel Hall 3's order, they changed their minds"}
+        result, text = await call(client, "void_order_item", whole)
+        assert result.is_error and "cancel_order" in text
+        for message in ("Cancel the drinks on that order", "Cancel the cola of Hall 3's order"):
+            result, text = await call(client, "void_order_item", args | {"user_message": message})
+            assert not result.is_error, message
+
+
+async def test_a_misspelled_item_is_answered_with_the_one_it_is_close_to(pos_api):
+    async with Client(mcp) as client:
+        args = {"user_message": "2 ayrans on Hall 3", "table_name": "Hall 3"}
+        result, text = await call(client, "create_order", args | {"items": [{"name": "Ayrı"}]})
+        assert result.is_error and "Is it" in text and "'Ayran'" in text

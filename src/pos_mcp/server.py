@@ -11,6 +11,7 @@ import inspect
 import json
 import logging
 import os
+import re
 from datetime import date, datetime, timedelta
 from typing import Annotated, Any, Literal
 from zoneinfo import ZoneInfo
@@ -36,8 +37,11 @@ from pos_mcp.lines import (
     same_table,
 )
 from pos_mcp.said import (
+    asked_period,
     channel_from_message,
+    discounts,
     mentions,
+    mentions_in_full,
     note_status,
     quantities,
     speaks_of_group,
@@ -110,7 +114,8 @@ CalendarPeriod = Annotated[
     str | None,
     Field(
         description="For a week, a month or the last N days, instead of dates: this_week, "
-        "last_week (Monday to Sunday), this_month, last_month, last_7_days, last_30_days, "
+        "last_week (Monday to Sunday), week_before_last, this_month, last_month, last_7_days, "
+        "last_30_days, "
         "last_N_days. A single day ('yesterday', 'today') goes in date_from."
     ),
 ]
@@ -124,8 +129,9 @@ OrderOfTable = Annotated[
 OrderId = Annotated[
     int | None,
     Field(
+        le=2**53,
         description="Only for pickup and delivery orders, which have no table: the id from "
-        "list_orders(status='open'). Never a table_id, never a guess. Ignored with table_name."
+        "list_orders(status='open'). Never a table_id, never a guess. Ignored with table_name.",
     ),
 ]
 IngredientId = Annotated[
@@ -421,7 +427,8 @@ def _range(date_from: str | int | None, date_to: str | int | None) -> list[str |
         day = resolve_day(key, _today())
         raise ToolError(
             f"date_from='{key}' alone is one day only ({day}). For the days from then until "
-            f"today pass date_to='today' as well; for that single day pass date_to='{key}'."
+            f"today pass date_to='today' as well; for that single day pass date_to='{key}'. "
+            "Keep every other argument as it was."
         )
     return _dates(date_from, date_to)
 
@@ -433,21 +440,105 @@ async def _days(
     days a name covers, so "last week" is the same week in every tool. Asked about last
     week, a model sent date_from='-6', date_to='today' to the sales report: Tuesday to
     Monday, not the week."""
-    _one_way(period, date_from, date_to)
     if period:
         info = await api.get("/analytics/period", period=period)
+        if date_from is not None or date_to is not None:
+            _same_days(period, info, _range(date_from, date_to))
         return [info["date_from"], info["date_to"]]
     return _range(date_from, date_to)
 
 
-def _one_way(period: str | None, date_from: str | int | None, date_to: str | int | None) -> None:
-    """A period name or dates, not both. Sent period='last_week' together with
-    date_from='-6', date_to='today', the dates won and the answer was about another week."""
-    if period and (date_from is not None or date_to is not None):
-        raise ToolError(
-            f"period='{period}' and date_from/date_to were both sent, and they can disagree. "
-            f"Send one: period='{period}' alone, or the dates alone."
-        )
+def _same_days(period: str, info: dict[str, Any], days: list[str | None]) -> None:
+    """A period name and dates in one call must mean the same days, or the name decides.
+
+    Sent period='last_week' together with date_from='-6', date_to='today', the dates won and
+    the answer was about another week. Refused, the model dropped its other arguments on the
+    retry, or the period instead of the dates. The name is the user's own word for it, and
+    days counted back from today are how a model spells the same thing: the name wins, and
+    the answer carries its dates. Dates that mean something else are still refused."""
+    start, end = days[0] or days[1], days[1] or days[0]
+    today = _today()
+    counted_back = end in (today.isoformat(), (today - timedelta(days=1)).isoformat())
+    if (start, end) == (info["date_from"], info["date_to"]):
+        return
+    if counted_back and start != end and start <= info["date_to"]:
+        return
+    raise ToolError(
+        f"period='{period}' is {info['date_from']} to {info['date_to']}, but the dates you "
+        f"sent are {start} to {end}. Send one of them: period='{period}' alone, or the dates "
+        "alone; keep every other argument as it was."
+    )
+
+
+def _window_of(data: dict[str, Any]) -> tuple[str, str] | None:
+    """The days a report says it covers."""
+    for place in (data, data.get("period")):
+        if isinstance(place, dict):
+            start = place.get("date_from") or place.get("from") or place.get("date")
+            end = place.get("date_to") or place.get("to") or start
+            if start:
+                return start, end
+    return None
+
+
+async def _report(data: dict[str, Any], user_message: str | None) -> dict[str, Any]:
+    """A report for the model, held against the period the user named.
+
+    Other days altogether (yesterday's Z report for "today") are refused. Days that only
+    overlap get a note instead: the model may be looking at more on purpose.
+    """
+    asked, window = asked_period(user_message), _window_of(data)
+    if asked and window:
+        info = await api.get("/analytics/period", period=asked)
+        start, end = info["date_from"], info["date_to"]
+        words = asked.replace("_", " ")
+        # The period name, for tools that take one; a day by its word.
+        send = f"'{asked}'"
+        if window[1] < start or window[0] > end:
+            raise ToolError(
+                f"The user asked about {words} ({start} to {end}), and this call is about "
+                f"{window[0]} to {window[1]}. Call again with the day or period {send}, and "
+                "every other argument as it was."
+            )
+        if window != (start, end) and asked != "today":
+            data = {
+                "check": f"The user said {words} ({start} to {end}); these figures cover "
+                f"{window[0]} to {window[1]}. Do not present them as {words}: for that, call "
+                f"again with {send}.",
+                **data,
+            }
+    elif window and not user_message and _is_loose_week(window):
+        data = {
+            "check": f"If the user said 'last week' or 'the week before last', {window[0]} to "
+            f"{window[1]} are the WRONG days (a week is Monday to Sunday). Do not answer with "
+            "them: call again now with period='last_week' or period='week_before_last', no "
+            "dates, and every other argument as it was.",
+            **data,
+        }
+    return _language_hint(data, user_message)
+
+
+def _is_loose_week(window: tuple[str, str]) -> bool:
+    """Six to eight days that are no Monday-Sunday: how a model spells "last week"."""
+    start, end = (date.fromisoformat(day) for day in window)
+    days = (end - start).days + 1
+    return 6 <= days <= 8 and (days, start.weekday()) != (7, 0)
+
+
+_WEEKDAYS = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")
+
+
+def _not_a_day(value: str, today: date) -> str:
+    """What to send instead of 'last week' or 'Saturday' in a date argument."""
+    key = "_".join(value.strip().lower().replace("_", " ").split())
+    name = key.removeprefix("last_")
+    if name in _WEEKDAYS:
+        back = (today.weekday() - _WEEKDAYS.index(name)) % 7 or 7
+        day = today - timedelta(days=back)
+        return f"'{value}' is not a date. The last {name.capitalize()} was {day}: pass that."
+    if key.startswith(("last_", "this_", "past_", "week_", "month_")) or key == "all_time":
+        return f"'{value}' is a period, not a day: pass period='{key}' and no dates."
+    return f"'{value}' is not a date. Use YYYY-MM-DD; today is {today}."
 
 
 def _check_dates(*values: str | None) -> None:
@@ -463,7 +554,7 @@ def _check_dates(*values: str | None) -> None:
         try:
             day = date.fromisoformat(value)
         except ValueError:
-            raise ToolError(f"'{value}' is not a date. Use YYYY-MM-DD; today is {today}.") from None
+            raise ToolError(_not_a_day(value, today)) from None
         if day > today:
             raise ToolError(f"{value} is in the future; today is {today}. There is no data yet.")
         if day < today - timedelta(days=366):
@@ -557,6 +648,25 @@ def _language_hint(data: dict[str, Any], user_message: str | None) -> dict[str, 
     return {**data, **i18n.reply_note()}
 
 
+MAX_ANSWER = 16_000  # characters: about 5,000 tokens
+
+
+def _fit(data: dict[str, Any], key: str, advice: str) -> dict[str, Any]:
+    """As many rows as a model can read. SELECT * FROM sold_items was 359,000 characters,
+    several times the whole context of a local model: the chat ended there."""
+    rows = data[key]
+    size, kept = 0, 0
+    for row in rows:
+        size += len(json.dumps(row, ensure_ascii=False, default=str)) + 2
+        if size > MAX_ANSWER:
+            break
+        kept += 1
+    if kept == len(rows):
+        return data
+    note = f"Only the first {kept} of {len(rows)} rows fit in this answer. {advice}"
+    return {"rows_left_out": note, **data, key: rows[:kept], "truncated": True}
+
+
 def _readable(value: Any) -> Any:
     """Amounts as the text to copy: 37600.0 -> '37,600.00'.
 
@@ -626,8 +736,28 @@ async def search_menu(
 
 
 @mcp.tool(annotations=READ)
-async def get_menu_item(menu_item_id: int) -> dict[str, Any]:
-    """Details of one menu item, including option groups (min/max choices) and option ids."""
+async def get_menu_item(
+    name: Annotated[
+        str | None, Field(description="The item's name, e.g. 'Adana Kebab'. Best way to ask.")
+    ] = None,
+    menu_item_id: Annotated[
+        int | None, Field(le=2**53, description="Only an id that search_menu returned.")
+    ] = None,
+) -> dict[str, Any]:
+    """Details of one menu item: its recipe (ingredients), cost, allergens, option groups
+    (min/max choices) and option ids. Pass its name."""
+    # Asked what goes into an Adana Kebab, a model made up id 1, read the Lentil Soup's
+    # recipe and answered that the Adana's is not available.
+    if name:
+        found = await api.get("/menu/items", search=name)
+        exact = [i for i in found if i["name"].lower() == name.strip().lower()]
+        hits = exact or found
+        if len(hits) != 1:
+            names = ", ".join(i["name"] for i in hits) or "none; try search_menu"
+            raise ToolError(f"No single menu item is called '{name}'. Matching: {names}.")
+        menu_item_id = hits[0]["id"]
+    if menu_item_id is None:
+        raise ToolError("Pass the item's name, e.g. name='Adana Kebab'.")
     return await api.get(f"/menu/items/{menu_item_id}")
 
 
@@ -669,7 +799,8 @@ async def list_orders(
 @mcp.tool(annotations=READ)
 async def get_order(
     order_id: Annotated[
-        int | None, Field(description="Order id. For a table, pass table_name instead.")
+        int | None,
+        Field(le=2**53, description="Order id. For a table, pass table_name instead."),
     ] = None,
     table_name: Annotated[
         str | None, Field(description="A table's name: returns that table's open order.")
@@ -681,7 +812,10 @@ async def get_order(
     For "what is Teras 2 having / what is its bill", pass table_name.
     """
     if table_name:
-        table = await _table_by_name(table_name)
+        try:
+            table = await _table_by_name(table_name)
+        except ToolError as exc:  # a read: nothing was going to be saved
+            raise ToolError(str(exc).removeprefix("NOT SAVED. ")) from None
         if not table["open_order_id"]:
             raise ToolError(f"{table['name']} has no open order ({table['status']}).")
         return _language_hint(await api.get(f"/orders/{table['open_order_id']}"), user_message)
@@ -700,7 +834,7 @@ async def get_daily_summary(
     """End-of-day (Z) report for one day: sales, discounts, channels, payment methods, voids."""
     (day,) = _dates(day)
     data = await api.get("/reports/daily-summary", day=day)
-    return _language_hint(data, user_message)
+    return await _report(data, user_message)
 
 
 @mcp.tool(annotations=READ)
@@ -717,7 +851,12 @@ async def get_sales_report(
     """
     date_from, date_to = await _days(period, date_from, date_to)
     data = await api.get("/reports/sales", date_from=date_from, date_to=date_to, group_by=group_by)
-    return _language_hint(data, user_message)
+    if group_by != "day":  # a share worked out by the model came out as 69.56 instead of 69.52
+        for row in data["rows"]:
+            for key in ("orders", "revenue"):
+                whole = data[f"total_{key}"]
+                row[f"{key}_share_pct"] = round(100 * row[key] / whole, 1) if whole else None
+    return await _report(data, user_message)
 
 
 @mcp.tool(annotations=READ)
@@ -762,10 +901,10 @@ async def get_top_items(
         "period": _period(date_from, date_to),
         "ranked_by": f"{counted}, {'highest' if order == 'desc' else 'lowest'} first. "
         f"Answer in this order. A question about {'revenue' if sort == 'quantity' else 'units sold'}"
-        f" needs sort='{other}'.",
+        f" needs sort='{other}'. Neither is profit: for profit or margin use get_menu_performance.",
         "items": [{"rank": n, **row} for n, row in enumerate(items, 1)],
     }
-    return _language_hint(data, user_message)
+    return await _report(data, user_message)
 
 
 @mcp.tool(annotations=READ)
@@ -775,10 +914,18 @@ async def get_staff_performance(
     period: CalendarPeriod = None,
     user_message: UserMessageOptional = None,
 ) -> dict[str, Any]:
-    """Orders, revenue and average ticket per staff member, highest revenue first."""
+    """Orders, revenue and average ticket of the waiters and cashiers who took the orders,
+    highest revenue first. Cooks are not in it: which cook made a dish is not recorded."""
     date_from, date_to = await _days(period, date_from, date_to)
     staff = await api.get("/reports/staff", date_from=date_from, date_to=date_to)
-    return _language_hint({"period": _period(date_from, date_to), "staff": staff}, user_message)
+    return await _report(
+        {
+            "period": _period(date_from, date_to),
+            "note": "Waiters and cashiers, by the orders they took. Who cooked is not recorded.",
+            "staff": staff,
+        },
+        user_message,
+    )
 
 
 @mcp.tool(annotations=READ)
@@ -791,7 +938,9 @@ async def get_void_report(
     """Voided/cancelled items by item and reason, with lost value. Useful for loss analysis."""
     date_from, date_to = await _days(period, date_from, date_to)
     voids = await api.get("/reports/voids", date_from=date_from, date_to=date_to)
-    return _language_hint({"period": _period(date_from, date_to), "voids": voids}, user_message)
+    data = {"period": _period(date_from, date_to), "voids": voids}
+    data = _fit(data, "voids", "The largest values come first; ask for fewer days for the rest.")
+    return await _report(data, user_message)
 
 
 @mcp.tool(annotations=READ)
@@ -827,7 +976,7 @@ async def get_stock_movements(
 Period = Annotated[
     str | None,
     Field(
-        description="today, yesterday, this_week, last_week, this_month, last_month, "
+        description="today, yesterday, this_week, last_week, week_before_last, this_month, last_month, "
         "last_7_days, last_30_days, last_90_days, this_year, all_time, or last_N_days. "
         "Omit = last 30 days. For exact days pass date_from/date_to instead."
     ),
@@ -835,12 +984,14 @@ Period = Annotated[
 RowLimit = Annotated[int, Field(ge=1, le=200, description="Rows to return.")]
 
 
-def _span(
+async def _span(
     period: str | None, date_from: str | int | None, date_to: str | int | None
 ) -> dict[str, Any]:
-    _one_way(period, date_from, date_to)
+    if period and (date_from is not None or date_to is not None):
+        date_from, date_to = await _days(period, date_from, date_to)
+        return {"period": period}
     date_from, date_to = _range(date_from, date_to)
-    return {"period": period, "date_from": date_from, "date_to": date_to}
+    return {"period": period or None, "date_from": date_from, "date_to": date_to}
 
 
 @mcp.tool(annotations=READ)
@@ -857,8 +1008,8 @@ async def get_business_overview(
 
     Start here for "how are we doing", revenue, profit, cost and comparison questions.
     """
-    data = await api.get("/analytics/overview", **_span(period, date_from, date_to))
-    return _language_hint(data, user_message)
+    data = await api.get("/analytics/overview", **await _span(period, date_from, date_to))
+    return await _report(data, user_message)
 
 
 @mcp.tool(annotations=READ)
@@ -892,13 +1043,13 @@ async def get_menu_performance(
     """
     data = await api.get(
         "/analytics/menu",
-        **_span(period, date_from, date_to),
+        **await _span(period, date_from, date_to),
         category=category,
         sort_by=sort_by,
         order=order,
         limit=limit,
     )
-    return _language_hint(data, user_message)
+    return await _report(data, user_message)
 
 
 @mcp.tool(annotations=READ)
@@ -932,13 +1083,13 @@ async def get_customer_insights(
     """
     data = await api.get(
         "/analytics/customers",
-        **_span(period, date_from, date_to),
+        **await _span(period, date_from, date_to),
         customer=customer,
         segment=segment,
         sort_by=sort_by,
         limit=limit,
     )
-    return _language_hint(data, user_message)
+    return await _report(data, user_message)
 
 
 @mcp.tool(annotations=READ)
@@ -965,14 +1116,14 @@ async def get_item_pairs(
     strongly (lift). Use it for combos, upsell ideas and "what goes with X"."""
     data = await api.get(
         "/analytics/pairs",
-        **_span(period, date_from, date_to),
+        **await _span(period, date_from, date_to),
         item=item,
         category=category,
         sort_by=sort_by,
         min_orders=min_orders,
         limit=limit,
     )
-    return _language_hint(data, user_message)
+    return await _report(data, user_message)
 
 
 @mcp.tool(annotations=READ)
@@ -986,8 +1137,8 @@ async def get_labor_report(
     a share of revenue, revenue per labor hour; per waiter the orders, revenue, tips, voids
     and rating (best_waiters names the leader of each); per courier the deliveries, minutes,
     late share and rating; staffing against orders by weekday and by hour."""
-    data = await api.get("/analytics/labor", **_span(period, date_from, date_to))
-    return _language_hint(data, user_message)
+    data = await api.get("/analytics/labor", **await _span(period, date_from, date_to))
+    return await _report(data, user_message)
 
 
 @mcp.tool(annotations=READ)
@@ -1001,12 +1152,13 @@ async def get_inventory_report(
     """Stock over a period: what the stock is worth now (summary.stock_value), per
     ingredient the usage, days of stock left, what to order now (against the supplier's
     lead time), waste, purchases and their prices, emergency purchases; and spend per
-    supplier. With `ingredient`: also the menu items that use it (used_in_menu_items).
+    supplier. With `ingredient`: also the menu items that use it (used_in_menu_items), so
+    use it for "what can we not sell if we run out of X".
     For the stock level alone use get_inventory."""
     data = await api.get(
-        "/analytics/inventory", **_span(period, date_from, date_to), ingredient=ingredient
+        "/analytics/inventory", **await _span(period, date_from, date_to), ingredient=ingredient
     )
-    return _language_hint(data, user_message)
+    return await _report(data, user_message)
 
 
 @mcp.tool(annotations=READ)
@@ -1019,8 +1171,8 @@ async def get_service_quality(
     """How well service ran: kitchen times by station, hour and item; delivery times and
     late share by zone, courier and source; guest ratings and the latest bad reviews;
     refunds, voids and discounts by reason; cancelled orders; reservation no-shows."""
-    data = await api.get("/analytics/service", **_span(period, date_from, date_to))
-    return _language_hint(data, user_message)
+    data = await api.get("/analytics/service", **await _span(period, date_from, date_to))
+    return await _report(data, user_message)
 
 
 @mcp.tool(annotations=READ)
@@ -1089,7 +1241,7 @@ async def analyze(
     filter status yourself. Totals cover every row, also those cut off by limit. describe_data
     lists every column and metric; a wrong name is answered with the valid ones.
     """
-    span = _span(period, date_from, date_to)
+    span = await _span(period, date_from, date_to)
     data = await api.read(
         "/analytics/query",
         {
@@ -1103,7 +1255,8 @@ async def analyze(
             "limit": limit,
         },
     )
-    return _language_hint(data, user_message)
+    data = _fit(data, "rows", "totals cover all of them; group by fewer columns or filter.")
+    return await _report(data, user_message)
 
 
 @mcp.tool(annotations=READ)
@@ -1129,11 +1282,21 @@ async def query_data(
     Call describe_data(table) for the columns first. Dates are local text columns: date
     'YYYY-MM-DD', month, week, weekday, hour, daypart; today() is today's date.
 
-    Example: SELECT customer, item, SUM(quantity) AS qty FROM sold_items
-    WHERE customer_type = 'registered' GROUP BY 1, 2 ORDER BY qty DESC LIMIT 20
+    A name is a column called after the thing, never `name` or `id`: item and item_id,
+    ingredient and ingredient_id, staff, customer and customer_id, table_name, supplier.
+
+    Examples: SELECT customer, item, SUM(quantity) AS qty FROM sold_items
+    WHERE customer_type = 'registered' GROUP BY 1, 2 ORDER BY qty DESC LIMIT 20;
+    SELECT item, quantity, unit FROM recipes WHERE ingredient = 'Ground Beef'
     """
     data = await api.read(
-        "/analytics/sql", {"sql": sql, **_span(period, date_from, date_to), "limit": limit}
+        "/analytics/sql", {"sql": sql, **await _span(period, date_from, date_to), "limit": limit}
+    )
+    data = _fit(
+        data,
+        "rows",
+        "Do not count or add them up: let the SQL do it (COUNT, SUM, GROUP BY), name only the "
+        "columns you need, or use LIMIT.",
     )
     return _language_hint(data, user_message)
 
@@ -1187,12 +1350,17 @@ async def list_reservations(
         table=table_name,
         guest=guest,
     )
-    result = {
+    result: dict[str, Any] = {
         "period": _period(date_from, date_to),
         "count": len(rows),
         "guests": sum(r["party_size"] for r in rows),
         "reservations": rows,
     }
+    result = _fit(
+        result,
+        "reservations",
+        "count and guests cover all of them; for figures use analyze(dataset='reservations').",
+    )
     return _language_hint(result, user_message)
 
 
@@ -1246,6 +1414,43 @@ async def _check_order_table_said(user_message: str, order: dict[str, Any]) -> N
             f"The user said '{said}', but order #{order['id']} is on {_where(order)}. Pass "
             f"table_name='{said}' instead of an order id."
         )
+
+
+_RESERVES = re.compile(r"reserv|rezerv|\bbook|\bhold\b|\bkeep\b|ay[ıi]r")
+# "Cancel Terrace 2's order", but not "cancel the teas from the order".
+_WHOLE_ORDER = re.compile(
+    r"\bcancel\s+(?:(?!from\b|in\b|on\b|off\b|of\b)[\w'’]+\s+){0,4}order\b", re.IGNORECASE
+)
+
+
+async def _check_line_said(user_message: str, order: dict[str, Any], line: dict[str, Any]) -> None:
+    """ "Remove the tea from Hall 5's bill" on a bill without tea: the model voided the cola.
+    Refused when the message names another menu item and not this line's."""
+    tables = [t["name"] for t in await api.get("/tables")]
+    if any(mentions(user_message, word, tables) for word in line["name"].split()):
+        return
+    menu = [i["name"] for i in await api.get("/menu/items")]
+    named = [name for name in menu if mentions_in_full(user_message, name)]
+    if not named and _WHOLE_ORDER.search(user_message):
+        raise _refuse(
+            "The user wants the whole order cancelled: call cancel_order with the table's name, "
+            "the reason and return_to_stock. Voiding its lines one by one leaves an empty order "
+            "open on the table."
+        )
+    if not named:
+        return
+    active = [i for i in order["items"] if i["status"] == "active"]
+    lines = ", ".join(f"{i['id']} = {_describe(i)}" for i in active)
+    on_order = any(i["name"] in named for i in active)
+    hint = (
+        "Void the line the user named."
+        if on_order
+        else "That item is not on this order: tell the user so, and void nothing in its place."
+    )
+    raise _refuse(
+        f"The user named {' / '.join(named[:3])}, but line {line['id']} is {_describe(line)}. "
+        f"{hint} Active lines: {lines}."
+    )
 
 
 async def _order_id(order_id: int | None, table_name: str | None, user_message: str) -> int:
@@ -1445,6 +1650,15 @@ async def set_table_status(
     there is no reservation time or guest name.
     """
     i18n.use(user_message, reply_language)
+    if status == "reserved" and not _RESERVES.search(user_message.lower()):
+        # "Open a Beyti on Hall 6" first marked Hall 6 as reserved
+        menu = await api.get("/menu/items")
+        tables = [t["name"] for t in await api.get("/tables")]
+        if any(mentions(user_message, i["name"], tables) for i in menu):
+            raise _refuse(
+                "The user is ordering, not reserving: call create_order with the table's name. "
+                "It opens the order and marks the table occupied by itself."
+            )
     if table_id is None:
         table_id = (await _table_by_name(table_name, user_message))["id"]
     else:
@@ -1490,6 +1704,7 @@ async def update_order_progress(
         await _check_order_table_said(user_message, order)
 
     item_ids = None
+    items = [name for name in items or [] if name.strip()]
     if items:
         active = [line for line in order["items"] if line["status"] == "active"]
         item_ids, missing = [], []
@@ -1546,6 +1761,11 @@ def _stock_note(return_to_stock: bool) -> str:
     return i18n.t("stock_back") if return_to_stock else i18n.t("stock_kept")
 
 
+def _given(reason: str) -> None:
+    if not reason.strip():
+        raise _refuse("The reason is empty. Pass the user's own words, or ask the user why.")
+
+
 APPROVAL_RULE = (
     "Call this tool directly when the user asks for it; do not ask the user to confirm "
     "first. The call itself asks the user: either their app shows an approval prompt, or "
@@ -1578,6 +1798,7 @@ async def approve_void(
     reply_language: str | None,
 ) -> Elicit[Approval] | Gate:
     i18n.use(user_message, reply_language)
+    _given(reason)
     order_id = await _order_id(order_id, table_name, user_message)
     order = await api.get(f"/orders/{order_id}")
     _open_order(order)
@@ -1590,6 +1811,7 @@ async def approve_void(
             f"Order #{order_id} ({_where(order)}) has no active line {order_item_id} "
             f"(order_item_id is the line id from get_order, not a menu id). Active lines: {lines}."
         )
+    await _check_line_said(user_message, order, line)
     preview = i18n.t(
         "void_preview", line=_describe(line), order_id=order_id, where=_where(order), reason=reason
     ) + _stock_note(return_to_stock)
@@ -1653,6 +1875,7 @@ async def approve_cancel(
     reply_language: str | None,
 ) -> Elicit[Approval] | Gate:
     i18n.use(user_message, reply_language)
+    _given(reason)
     order_id = await _order_id(order_id, table_name, user_message)
     order = await api.get(f"/orders/{order_id}")
     _open_order(order)
@@ -1665,7 +1888,12 @@ async def approve_cancel(
         total=_money(order["total"]),
         reason=reason,
     ) + _stock_note(return_to_stock)
-    args = {"order_id": order_id, "reason": reason, "return_to_stock": return_to_stock}
+    args = {
+        "order_id": order_id,
+        "reason": reason,
+        "return_to_stock": return_to_stock,
+        "bill": order["total"],
+    }
     return gate(ctx, "cancel_order", args, preview, confirmation_token, user_reply)
 
 
@@ -1716,6 +1944,15 @@ async def approve_payment(
     order = await api.get(f"/orders/{order_id}")
     _open_order(order)
     await _check_order_table_said(user_message, order)
+    said = discounts(user_message)
+    if said and discount_percent not in said:
+        # 80% was refused, and the next call closed the bill with no discount at all
+        asked = " or ".join(f"{p:g}%" for p in sorted(said))
+        raise _refuse(
+            f"The user asked for a discount of {asked}, not {discount_percent:g}%. Discounts are "
+            "at most 50%. Never take the payment with another discount than the user's: if "
+            "theirs is not possible, say so and ask what to do. The bill stays open."
+        )
     if discount_percent and not (discount_reason or "").strip():
         raise _refuse(
             "A discount needs discount_reason: the reason the user gave, in their words "
@@ -1723,6 +1960,11 @@ async def approve_payment(
             "with it; only if it gives none, ask the user why."
         )
     due = order["subtotal"] * (1 - discount_percent / 100)
+    if tip > due:
+        raise _refuse(
+            f"A tip of {_money(tip)} is more than the bill ({_money(due)}). tip is only what the "
+            "guest gives on top of the bill, never the amount paid. Check it with the user."
+        )
     preview = i18n.t(
         "pay_preview",
         order_id=order_id,
@@ -1741,6 +1983,9 @@ async def approve_payment(
         "discount_percent": discount_percent,
         "discount_reason": discount_reason,
         "tip": tip,
+        # A yes covers the amount it was given for: 1,220 TRY was approved, five teas were
+        # added, and the token charged 1,370.
+        "bill": order["total"],
     }
     return gate(ctx, "pay_order", args, preview, confirmation_token, user_reply)
 

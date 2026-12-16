@@ -1,5 +1,6 @@
 """The analytics tools end to end: MCP client -> MCP server -> POS API -> SQLite."""
 
+import json
 from datetime import date, timedelta
 
 import pytest
@@ -301,7 +302,7 @@ async def test_a_tip_changed_after_the_preview_invalidates_the_token(pos_api):
         args = {"order_id": order["id"], "method": "cash", "tip": 10}
         preview = data(await client.call_tool("pay_order", args))
         approval = {"confirmation_token": preview["confirmation_token"], "user_reply": "yes"}
-        tampered = data(await client.call_tool("pay_order", args | approval | {"tip": 500}))
+        tampered = data(await client.call_tool("pay_order", args | approval | {"tip": 20}))
         fresh = data(await client.call_tool("pay_order", args))  # a refused token is spent
         approval = {"confirmation_token": fresh["confirmation_token"], "user_reply": "yes"}
         paid = data(await client.call_tool("pay_order", args | approval))
@@ -309,3 +310,80 @@ async def test_a_tip_changed_after_the_preview_invalidates_the_token(pos_api):
     assert "10.00 TRY tip" in preview["preview"]
     assert tampered["status"] == "confirmation_invalid"
     assert paid["status"] == "paid" and paid["tip"] == 10
+
+
+async def test_a_report_about_other_days_than_the_user_named_is_refused(pos_api):
+    """ "Give me today's Z report" was answered with yesterday's."""
+    ask = "Give me today's Z report."
+    async with Client(mcp) as client:
+        result, text = await call(client, "get_daily_summary", {"day": "-1", "user_message": ask})
+        assert result.is_error and "The user asked about today" in text and "'today'" in text
+        result, _ = await call(client, "get_daily_summary", {"day": "today", "user_message": ask})
+        assert not result.is_error
+
+
+async def test_a_report_about_more_days_than_the_user_named_says_so(pos_api):
+    """ "Yesterday's top 5" was answered with the week's ranking."""
+    ask = "What were yesterday's top 5 best-selling items?"
+    async with Client(mcp) as client:
+        week = data(
+            await client.call_tool("get_top_items", {"period": "last_7_days", "user_message": ask})
+        )
+        day = data(
+            await client.call_tool("get_top_items", {"date_from": "yesterday", "user_message": ask})
+        )
+    assert next(iter(week)) == "check" and "Do not present them as yesterday" in week["check"]
+    assert "check" not in day
+
+
+async def test_a_period_and_the_same_dates_are_said_twice_not_refused(pos_api):
+    async with Client(mcp) as client:
+        for tool in ("get_sales_report", "get_business_overview"):
+            both = {"period": "last_7_days", "date_from": "-6", "date_to": "today"}
+            result, text = await call(client, tool, both)
+            assert not result.is_error, text
+
+
+async def test_staff_reports_say_that_cooks_are_not_recorded(pos_api):
+    async with Client(mcp) as client:
+        staff = data(await client.call_tool("get_staff_performance", {}))
+        pivot = data(
+            await client.call_tool(
+                "analyze",
+                {"dataset": "order_items", "metrics": ["quantity"], "group_by": ["staff"]},
+            )
+        )
+    assert "Who cooked" in staff["note"] and "Who cooked" in pivot["note"]
+
+
+async def test_an_answer_fits_in_a_models_context(pos_api):
+    """SELECT * FROM sold_items was 359,000 characters: more than a local model can hold."""
+    async with Client(mcp) as client:
+        for tool, args, rows in (
+            ("query_data", {"sql": "SELECT * FROM sold_items", "limit": 500}, "rows"),
+            ("list_reservations", {"date_from": "-60", "date_to": "+30"}, "reservations"),
+        ):
+            answer = data(await client.call_tool(tool, args))
+            assert len(json.dumps(answer)) < 20_000 and answer[rows]
+            assert (
+                answer["truncated"] is True and "rows fit in this answer" in answer["rows_left_out"]
+            )
+
+
+@pytest.mark.parametrize(
+    ("day", "hint"),
+    [("last week", "pass period='last_week'"), ("Monday", "The last Monday was")],
+)
+async def test_a_period_or_weekday_in_a_date_says_what_to_send(pos_api, day, hint):
+    async with Client(mcp) as client:
+        result, text = await call(client, "get_top_items", {"date_from": day})
+    assert result.is_error and hint in text
+
+
+async def test_reading_a_table_that_does_not_exist_is_not_a_failed_save(pos_api):
+    async with Client(mcp) as client:
+        result, text = await call(client, "get_order", {"table_name": "Hall 99"})
+        assert result.is_error and "No table is named 'Hall 99'" in text
+        assert "NOT SAVED" not in text
+        result, text = await call(client, "get_order", {"order_id": 10**20})
+        assert result.is_error and "less than or equal" in text

@@ -140,3 +140,12 @@ def match_count(query: str, *fields: str) -> int:
 def matches(query: str, *fields: str) -> bool:
     """True if every word of the query matches (an empty query matches everything)."""
     return match_count(query, *fields) == len(query_words(query))
+
+
+def names(query: str, name: str) -> bool:
+    """matches() for a thing with a name, where a number is part of the name: 'Garden 99' is
+    no other Garden. (A dish query drops its numbers: "2 adana" is still Adana Kebab.)"""
+    numbers = {w for w in words(query) if w.isdigit()}
+    if not numbers and not query_words(query):
+        return False
+    return numbers <= set(words(name)) and matches(query, name)

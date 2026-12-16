@@ -152,18 +152,29 @@ _NO = re.compile(
     r"yapmiyor\w*|yapmayin\w*|yapmadi\w*|yapmam\b|"
     r"etmiyor\w*|etmeyin\w*|etmedi\w*|etmem\b|"
     r"istemiyor\w*|istemeyin\w*|istemedi\w*|istemem\b|"
-    r"no|nope|dont|don't|do not|not|never|stop|wait|cancel that|nein|non|nicht)\b"
+    r"no|nope|dont|don't|do not|not|never|stop|wait|cancel that|nein|non|nicht|"
+    r"\w+n't|cannot|cant|wont|disapprove\w*|refuse\w*|reject\w*|decline\w*)\b"
+)
+# A yes to something else than the preview: "yes, but only the tea", "ok, later".
+_CONDITION = re.compile(
+    r"\b(but|only|of them|except|instead|unless|later|hold|first|change|make it|if|"
+    r"ama|fakat|sadece|yalnizca|sonra|once|yerine|degil|eger)\b"
 )
 _YES = re.compile(
     r"\b(evet|onay\w*|tamam|olur|peki|kabul|yap|yes|yep|yeah|ok|okay|confirm\w*|"
-    r"approve\w*|sure|go ahead|do it|proceed|ja|oui)\b"
+    r"approve\w*|sure|go ahead|do it|please do|proceed|correct|agreed|yup|y|ja|oui)\b"
 )
 
 
 def approves(reply: str | None) -> bool:
-    """Does the user's own reply approve the previewed action?"""
-    text = " ".join(normalize(reply or "").split())  # "CONFIRM", "Hayır" -> "confirm", "hayir"
-    return bool(_YES.search(text)) and not _NO.search(text)
+    """Does the user's own reply approve the previewed action, as it was previewed?
+
+    A question does not ("are you sure?" has a "sure" in it and charged the card), nor does
+    a yes with a condition. Asking once more costs a message; a wrong yes costs money."""
+    text = " ".join(normalize(reply or "").replace("’", "'").split())  # "Hayır" -> "hayir"
+    if "?" in text or _NO.search(text) or _CONDITION.search(text):
+        return False
+    return bool(_YES.search(text))
 
 
 def _not_approved(action: str, args: dict[str, Any], preview: str, reply: str | None) -> Gate:
