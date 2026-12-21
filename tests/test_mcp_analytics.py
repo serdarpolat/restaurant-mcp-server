@@ -453,3 +453,34 @@ async def test_the_void_report_counts_cancelled_orders_apart_from_voided_lines(p
     assert sales["cancelled_orders"] == report["cancelled_orders"]
     assert report["cancelled_orders"] < sum(row["quantity"] for row in report["voids"])
     assert "do not count them as orders" in report["note"]
+
+
+async def test_above_and_below_leave_the_bound_out(pos_api):
+    """ "Orders above 5,000 TRY" was sent as min 5000 and counted those of exactly 5,000."""
+    async with Client(mcp) as client:
+        prices = data(
+            await client.call_tool(
+                "query_data", {"sql": "SELECT price, COUNT(*) AS n FROM menu GROUP BY price"}
+            )
+        )["rows"]
+        price = max(prices, key=lambda row: row["n"])["price"]
+        bound = float(str(price).replace(",", ""))
+
+        def count(filters, **more):
+            args = {"dataset": "menu", "metrics": ["items"], "filters": filters} | more
+            return client.call_tool("analyze", args)
+
+        included = data(await count({"price": {"min": bound}}))
+        above = data(await count({"price": {"above": bound}}))
+        said = data(
+            await count(
+                {"price": {"min": bound}}, user_message=f"How many items cost more than {bound:g}?"
+            )
+        )
+        below = data(await count({"price": {"below": bound}}))
+        up_to = data(await count({"price": {"max": bound}}))
+    on_it = max(row["n"] for row in prices)
+    assert included["totals"]["items"] - above["totals"]["items"] == on_it
+    assert up_to["totals"]["items"] - below["totals"]["items"] == on_it
+    assert said["totals"] == above["totals"] and said["filters"]["price"] == {"above": bound}
+    assert "'above'" in included["bounds"] and "bounds" not in above

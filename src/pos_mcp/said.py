@@ -423,6 +423,25 @@ def asked_period(message: str | None) -> str | None:
     return found.pop() if len(found) == 1 else None
 
 
+_NUMBER = r"(\d{1,3}(?:,\d{3})+|\d+)(?:\.(\d+))?"
+_ABOVE = re.compile(rf"\b(?:above|over|more than|greater than|exceeding)\s+{_NUMBER}")
+_BELOW = re.compile(rf"\b(?:below|under|less than|fewer than)\s+{_NUMBER}")
+
+
+def strict_bounds(message: str | None) -> tuple[set[float], set[float]]:
+    """The numbers a message puts a strict bound on: "orders above 5,000 TRY" -> ({5000}, {}),
+    "under 100" -> ({}, {100}). A model sends these as min and max, which include the number."""
+    text = (message or "").lower()
+
+    def numbers(pattern: re.Pattern[str]) -> set[float]:
+        return {
+            float(whole.replace(",", "") + ("." + part if part else ""))
+            for whole, part in pattern.findall(text)
+        }
+
+    return numbers(_ABOVE), numbers(_BELOW)
+
+
 _PERCENT = re.compile(r"(\d+(?:[.,]\d+)?)\s*(?:%|percent\b|per cent\b)|%\s*(\d+(?:[.,]\d+)?)")
 
 

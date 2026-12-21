@@ -206,3 +206,14 @@ def test_table_from_message(text, expected):
 )
 def test_the_period_a_question_names(message, period):
     assert asked_period(message) == period
+
+
+def test_strict_bounds_are_the_numbers_after_above_and_below():
+    from pos_mcp.said import strict_bounds
+
+    assert strict_bounds("How many paid orders above 5,000 TRY did we have last week?") == (
+        {5000.0},
+        set(),
+    )
+    assert strict_bounds("items under 99.50 or over 300") == ({300.0}, {99.5})
+    assert strict_bounds("orders of 5000 TRY or more") == (set(), set())

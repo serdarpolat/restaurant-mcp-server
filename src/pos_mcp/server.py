@@ -45,6 +45,7 @@ from pos_mcp.said import (
     note_status,
     quantities,
     speaks_of_group,
+    strict_bounds,
     table_from_message,
 )
 
@@ -1297,7 +1298,8 @@ async def analyze(
         dict[str, Any] | None,
         Field(
             description="Column -> value, e.g. {'channel': 'delivery'}; a list = any of them; "
-            "{'min': 100, 'max': 500} for numbers; {'not': value} to exclude."
+            "for numbers {'min': 100, 'max': 500} (100 and 500 included) or {'above': 100, "
+            "'below': 500} (not included: 'over 100', 'under 500'); {'not': value} to exclude."
         ),
     ] = None,
     period: Period = None,
@@ -1327,6 +1329,7 @@ async def analyze(
     lists every column and metric; a wrong name is answered with the valid ones.
     """
     span = await _span(period, date_from, date_to, user_message)
+    filters = _strict_bounds(filters, user_message)
     data = await api.read(
         "/analytics/query",
         {
@@ -1342,6 +1345,25 @@ async def analyze(
     )
     data = _fit(data, "rows", "totals cover all of them; group by fewer columns or filter.")
     return await _report(data, user_message)
+
+
+def _strict_bounds(filters: dict[str, Any] | None, user_message: str | None) -> dict[str, Any]:
+    """min and max as the user said them. "How many paid orders above 5,000 TRY?" was sent
+    as {'total': {'min': 5000}}, which counts the orders of exactly 5,000 too: 29 for 27."""
+    above, below = strict_bounds(user_message)
+    out = dict(filters or {})
+    for column, wanted in out.items():
+        if not isinstance(wanted, dict):
+            continue
+        for end, said, strict in (("min", above, "above"), ("max", below, "below")):
+            try:
+                same = end in wanted and strict not in wanted and float(wanted[end]) in said
+            except (TypeError, ValueError):
+                same = False
+            if same:
+                wanted = {strict if k == end else k: v for k, v in wanted.items()}
+        out[column] = wanted
+    return out
 
 
 @mcp.tool(annotations=READ)

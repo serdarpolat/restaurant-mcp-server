@@ -1055,12 +1055,77 @@ def test_days_counted_back_the_wrong_way_still_mean_those_days(client):
 
 
 def test_orders_without_a_category_are_not_orders_with_another_one(client):
-    query = {
-        "dataset": "order_items",
-        "metrics": ["orders"],
-        "filters": {"category": {"not": "Beverages"}},
-    }
+    """ "How many orders had no beverage?": 754 of 756 from the rows, 755 of 755 from the
+    SQL the note gave when it was written with 'Beverage'."""
+    right = sql(
+        client,
+        "SELECT COUNT(*) AS n FROM sales WHERE order_id NOT IN "
+        "(SELECT order_id FROM sold_items WHERE category = 'Beverages')",
+        period="last_30_days",
+    ).json()["rows"][0]["n"]
+    for said in ("Beverages", "Beverage", "beverage"):
+        query = {
+            "dataset": "order_items",
+            "metrics": ["orders"],
+            "filters": {"category": {"not": said}},
+        }
+        answer = client.post("/analytics/query", json=query).json()
+        without = answer["orders_without"]
+        assert without["orders"] == right and without["category"] == ["Beverages"]
+        assert 0 < right < answer["totals"]["orders"] <= without["of_paid_orders"]
+        assert f"orders_without.orders = {right}" in answer["note"]
+    query["filters"] = {"item": {"not": "Beverage"}}  # a category sent as an item
+    assert client.post("/analytics/query", json=query).json()["orders_without"] == without
+    query["filters"]["channel"] = "delivery"  # with more filters the SQL is the way
     assert "NOT IN" in client.post("/analytics/query", json=query).json()["note"]
+
+
+def test_a_filter_word_or_a_made_up_column_says_where_it_goes(client):
+    query = {"dataset": "order_items", "metrics": ["orders"]}
+    wrong = {"category": "Beverages", "not": True}
+    answer = client.post("/analytics/query", json=query | {"filters": wrong})
+    assert answer.status_code == 422 and "inside the value" in answer.text
+    query = {"dataset": "orders", "metrics": ["orders"], "filters": {"has_beverage": False}}
+    answer = client.post("/analytics/query", json=query)
+    assert answer.status_code == 422 and "orders_without" in answer.text
+
+
+def test_sql_with_a_value_that_is_nearly_a_real_one_gets_the_statement_that_works(client):
+    wrong = "SELECT COUNT(*) AS n FROM sold_items WHERE category = 'Beverage'"
+    answer = sql(client, wrong)
+    assert answer.status_code == 422
+    assert "it is called 'Beverages'" in answer.text and "category = 'Beverages'" in answer.text
+    far = sql(client, "SELECT COUNT(*) AS n FROM sold_items WHERE category = 'Pizza'")
+    assert far.status_code == 200 and "No row here has" in far.json()["note"]
+
+
+def test_sql_that_can_be_read_another_way_gives_that_figure_too(client):
+    """ "Above 5,000" written as >= 5000, and lines read from order_items for what was sold."""
+    price = sql(client, "SELECT price FROM menu GROUP BY price ORDER BY COUNT(*) DESC").json()
+    bound = int(float(str(price["rows"][0]["price"]).replace(",", "")))
+    loose = sql(client, f"SELECT COUNT(*) AS n FROM menu WHERE price >= {bound}").json()
+    strict = sql(client, f"SELECT COUNT(*) AS n FROM menu WHERE price > {bound}").json()
+    other = loose["other_reading"][0]
+    assert other["rows"] == strict["rows"] != loose["rows"] and f"price > {bound}" in other["sql"]
+    assert "exactly" in loose["note"] and "note" not in strict and "other_reading" not in strict
+
+    lines = "SELECT COUNT(*) AS n FROM order_items WHERE order_status = 'paid'"
+    every = sql(client, lines).json()
+    sold = sql(client, lines.replace("order_items", "sold_items")).json()
+    assert every["other_reading"][0]["rows"] == sold["rows"] != every["rows"]
+    assert "voided lines" in every["note"] and "other_reading" not in sold
+
+
+def test_a_bound_in_a_filter_name_is_a_bound(client):
+    """{'min_total': 5000} and {'total_above': 5000} were refused as unknown columns."""
+
+    def count(filters):
+        query = {"dataset": "orders", "metrics": ["orders"], "filters": filters}
+        return client.post("/analytics/query", json=query).json()
+
+    assert count({"min_total": 1000})["filters"]["total"] == {"min": 1000}
+    assert count({"total_above": 1000}) == count({"total": {"above": 1000}})
+    assert count({"min_total_price": 1000})["totals"] == count({"total": {"min": 1000}})["totals"]
 
 
 def test_a_customers_spending_is_read_from_the_bills(client):
