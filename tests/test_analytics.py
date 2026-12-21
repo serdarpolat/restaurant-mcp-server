@@ -945,10 +945,15 @@ def test_sql_that_runs_but_means_something_else_says_so(client, text, note):
     assert note in sql(client, text).json()["note"]
 
 
+# Lower case on purpose. Three days ago, not a fixed name: with 'monday' the test failed on
+# a Monday, when the 7 seeded days had no paid Monday order.
+A_SOLD_WEEKDAY = (date.today() - timedelta(days=3)).strftime("%A").lower()
+
+
 @pytest.mark.parametrize(
     "text",
     [
-        "SELECT COUNT(*) AS n FROM sales WHERE channel = 'DINEIN' AND weekday = 'monday'",
+        f"SELECT COUNT(*) AS n FROM sales WHERE channel = 'DINEIN' AND weekday = '{A_SOLD_WEEKDAY}'",
         "SELECT SUM(i.line_total) AS t FROM sales o JOIN sold_items i ON i.order_id = o.order_id",
         "SELECT COUNT(*) AS n FROM sales WHERE date BETWEEN '2026-01-01' AND '2026-01-31'",
         "SELECT SUM(total) AS t FROM sales WHERE order_id IN (SELECT order_id FROM sold_items)",
