@@ -520,7 +520,11 @@ def test_item_pairs(client):
     assert vague.status_code == 422 and "several items" in vague.json()["detail"]
 
 
-def test_labor_report_ties_wages_to_sales(client):
+def test_labor_report_ties_wages_to_sales(client, monkeypatch):
+    # A shift still open is paid up to now. One moment for both reports: read a few seconds
+    # apart, the open shifts gain an hour's hundredth and the two totals differ.
+    moment = analytics.local_now()
+    monkeypatch.setattr(analytics, "local_now", lambda: moment)
     labor = client.get("/analytics/labor", params={"period": "last_7_days"}).json()
     summary, staff = labor["summary"], labor["staff"]
     assert summary["labor_cost"] == pytest.approx(sum(s["labor_cost"] for s in staff), abs=0.5)
