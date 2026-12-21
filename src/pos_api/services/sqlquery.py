@@ -378,9 +378,38 @@ def run(
             fetched = cursor.fetchmany(limit + 1)
         except sqlite3.Error as exc:
             raise Invalid(_explain(str(exc), wanted, text)) from None
-        notes = _doubts(db, text, wanted)
+        fixes: dict[str, tuple[str, str]] = {}
+        notes = _doubts(db, text, wanted, fixes)
+        readings = []
+        for note, when, other in [] if fixes else _other_readings(db, text):
+            db.set_authorizer(_authorize)
+            try:
+                found = db.execute(other).fetchmany(6)
+            except sqlite3.Error:
+                continue
+            if found != fetched[:6]:
+                notes.append(f"{note} See other_reading.")
+                readings.append(
+                    {
+                        "use_this_if": when,
+                        "sql": " ".join(other.split()),
+                        "rows": [
+                            {n: _plain(v) for n, v in zip(names, row, strict=True)}
+                            for row in found[:5]
+                        ],
+                    }
+                )
     finally:
         db.close()
+
+    if fixes:
+        # category = 'Beverage' ran, matched nothing, and "755 of 755 orders had no beverage"
+        # was the answer: the note that no row has that value was not read.
+        fixed, said = text, []
+        for wrong, (column, right) in fixes.items():
+            fixed = fixed.replace(f"'{wrong}'", f"'{right}'")
+            said.append(f"No row has {column} = '{wrong}': it is called '{right}'.")
+        raise Invalid(f"{' '.join(said)}{_resend(fixed)}")
 
     rows = [{n: _plain(v) for n, v in zip(names, row, strict=True)} for row in fetched[:limit]]
     return {
@@ -389,6 +418,7 @@ def run(
             name: ("this period" if cut and name not in UNDATED else "all rows") for name in wanted
         },
         **({"note": " ".join(notes)} if notes else {}),
+        **({"other_reading": readings} if readings else {}),
         "columns": names,
         "rows": rows,
         "row_count": len(rows),
@@ -413,7 +443,12 @@ def _distinct_names(names: list[str]) -> list[str]:
     return out
 
 
-def _doubts(db: sqlite3.Connection, text: str, wanted: list[str]) -> list[str]:
+def _doubts(
+    db: sqlite3.Connection,
+    text: str,
+    wanted: list[str],
+    fixes: dict[str, tuple[str, str]] | None = None,
+) -> list[str]:
     """What is probably wrong with a query that ran. A failed query is tried again; one that
     runs and means something else ends up in the answer as a figure."""
     bare = _STRINGS.sub("''", text)
@@ -463,7 +498,7 @@ def _doubts(db: sqlite3.Connection, text: str, wanted: list[str]) -> list[str]:
             "opened_at and closed_at hold a time too, so the last day is left out here. Compare "
             "the column date instead."
         )
-    return notes + _unknown_values(db, text, sources)
+    return notes + _unknown_values(db, text, sources, fixes)
 
 
 _COMPARED = re.compile(
@@ -473,7 +508,12 @@ _COMPARED = re.compile(
 _VALUE = re.compile(r"'((?:[^']|'')*)'|(\d+)")
 
 
-def _unknown_values(db: sqlite3.Connection, text: str, sources: dict[str, str]) -> list[str]:
+def _unknown_values(
+    db: sqlite3.Connection,
+    text: str,
+    sources: dict[str, str],
+    fixes: dict[str, tuple[str, str]] | None = None,
+) -> list[str]:
     """Values the query compares a text column with that no row has: channel = 'dine_in' is
     an answer of 0, not an error, and 'no dine-in orders' is what the user was told."""
     db.set_authorizer(None)
@@ -496,7 +536,60 @@ def _unknown_values(db: sqlite3.Connection, text: str, sources: dict[str, str]) 
                     shown = sorted(existing)[:20] if len(existing) <= 20 else near
                     valid = f" It has: {', '.join(shown)}." if shown else ""
                     notes.append(f"No row here has {table}.{spec.name} = '{wanted}'.{valid}")
+                    sure = get_close_matches(wanted, existing, n=2, cutoff=0.85)
+                    if quoted and len(sure) == 1 and fixes is not None:
+                        fixes[wanted] = (f"{table}.{spec.name}", sure[0])
     return list(dict.fromkeys(notes))[:5]
+
+
+_BOUNDED = re.compile(r"(?:(\w+)\.)?\b(\w+)\s*(>=|<=)\s*(\d+(?:\.\d+)?)\b")
+
+
+def _other_readings(db: sqlite3.Connection, text: str) -> list[tuple[str, str, str]]:
+    """(note, when it is the right one, statement) for the same question read another way.
+
+    A note that a query may mean something else was read and the figure given anyway: "29
+    orders above 5,000 TRY" from total >= 5000 with two orders of exactly 5,000, and 40
+    orders without a beverage from order_items, where a voided drink still counts. The
+    other reading is run as well, so that its figure is there to be used."""
+    sources, out = _sources(text), []
+    for m in _BOUNDED.finditer(_STRINGS.sub(lambda s: " " * len(s.group()), text)):
+        alias, column, sign, number = m.groups()
+        tables = [sources[alias.lower()]] if (alias or "").lower() in sources else sources.values()
+        for table in dict.fromkeys(tables):
+            spec = next((c for c in TABLES[table][1] if c.name == column.lower()), None)
+            if not spec or spec.kind not in ("int", "number") or spec.name == "hour":
+                continue
+            (on_it,) = db.execute(
+                f'SELECT COUNT(*) FROM "{table}" WHERE "{spec.name}" = ?', (float(number),)
+            ).fetchone()
+            if on_it:
+                strict = sign[0]
+                word = "above" if strict == ">" else "below"
+                out.append(
+                    (
+                        (
+                            f"{on_it} rows of {table} have {spec.name} = {number} exactly, and "
+                            f"{sign} takes them in."
+                        ),
+                        (
+                            f"the user said '{word}', 'over', 'under', 'more than' or 'less than' "
+                            f"{number}, and not '{number} or more' / '{number} or less'"
+                        ),
+                        text[: m.start(3)] + strict + text[m.end(3) :],
+                    )
+                )
+                break
+    words = {w.lower() for w in _WORD.findall(_STRINGS.sub("''", text))}
+    if "order_items" in words and not re.search(r"'(?:void|active)'", text, re.IGNORECASE):
+        out.append(
+            (
+                "order_items also holds voided lines, of paid orders too.",
+                "the question is about what was sold or served (voided lines left out)",
+                _outside_strings(r"\border_items\b", "sold_items", text),
+            )
+        )
+    return out[:2]
 
 
 def _explain(message: str, wanted: list[str], text: str) -> str:

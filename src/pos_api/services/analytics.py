@@ -16,6 +16,7 @@ and shares are then the same on every database, and a restaurant's data is small
 is a few hundred thousand order lines).
 """
 
+import re
 from collections import defaultdict
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
@@ -1533,25 +1534,34 @@ def _matcher(column: Column, wanted: Any, rows: Rows, strict: bool = True) -> Ca
     """How one filter value selects rows; text is matched by name, loosely ('adana' finds
     'Adana Kebab'), and a value that matches nothing is an error that lists what exists."""
     if isinstance(wanted, dict):
-        unknown = set(wanted) - {"min", "max", "not"}
+        unknown = set(wanted) - {"min", "max", "above", "below", "not"}
         if unknown:
             raise Invalid(
                 f"Filter on '{column.name}': unknown key {sorted(unknown)}. Use a value, a list "
-                "of values, or {'min': x, 'max': y} / {'not': value}."
+                "of values, {'min': x, 'max': y} (x and y included), {'above': x, 'below': y} "
+                "(not included) or {'not': value}."
             )
         tests = []
         if "not" in wanted:
             inner = _matcher(column, wanted["not"], rows, strict=False)
             tests.append(lambda v: not inner(v))
-        low, high = (_bound(column, wanted.get(end)) for end in ("min", "max"))
-        if low is not None and high is not None and low > high:
+        low, high, above, below = (
+            _bound(column, wanted.get(end)) for end in ("min", "max", "above", "below")
+        )
+        floor = max((b for b in (low, above) if b is not None), default=None)
+        ceiling = min((b for b in (high, below) if b is not None), default=None)
+        if floor is not None and ceiling is not None and floor > ceiling:
             raise Invalid(
-                f"Filter on '{column.name}': min {low} is above max {high}, so no row can match."
+                f"Filter on '{column.name}': {floor} is above {ceiling}, so no row can match."
             )
-        if low is not None or high is not None:
+        if floor is not None or ceiling is not None:
             tests.append(
                 lambda v: (
-                    v is not None and (low is None or v >= low) and (high is None or v <= high)
+                    v is not None
+                    and (low is None or v >= low)
+                    and (high is None or v <= high)
+                    and (above is None or v > above)
+                    and (below is None or v < below)
                 )
             )
         return lambda v: all(t(v) for t in tests)
@@ -1622,6 +1632,46 @@ def _round(value: float | None, digits: int) -> float | int | None:
     return round(value) if digits == 0 else round(value, digits)
 
 
+_BOUND_WORDS = {
+    "min": "min",
+    "minimum": "min",
+    "from": "min",
+    "gte": "min",
+    "max": "max",
+    "maximum": "max",
+    "lte": "max",
+    "above": "above",
+    "over": "above",
+    "gt": "above",
+    "below": "below",
+    "under": "below",
+    "lt": "below",
+}
+
+
+def _bounds_in_names(
+    dataset: str, filters: dict[str, Any], columns: dict[str, Column]
+) -> dict[str, Any]:
+    """{'min_total': 5000} and {'total_above': 5000} as {'total': {'min': 5000}} and
+    {'total': {'above': 5000}}. Refused as unknown columns, a model sent them four times
+    over and gave up."""
+    out: dict[str, Any] = {}
+    for name, value in filters.items():
+        words = name.lower().split("_")
+        bound = None
+        if name not in columns and len(words) > 1 and not isinstance(value, dict | list | bool):
+            if words[0] in _BOUND_WORDS:
+                bound, rest = _BOUND_WORDS[words[0]], "_".join(words[1:])
+            elif words[-1] in _BOUND_WORDS:
+                bound, rest = _BOUND_WORDS[words[-1]], "_".join(words[:-1])
+        column = bound and (rest if rest in columns else column_for(dataset, rest))
+        if column and columns[column].kind != "text":
+            out[column] = {**(out.get(column) or {}), bound: value}
+        else:
+            out[name] = value
+    return out
+
+
 def _excludes(condition: Any) -> bool:
     return isinstance(condition, dict) and isinstance(condition.get("not"), str)
 
@@ -1653,7 +1703,7 @@ def aggregate(
     counted = {"order_items": "orders", "expenses": "entries"}.get(dataset) or next(iter(available))
     metrics = [counted if m == "count" and m not in available else m for m in metrics]
     group_by, metrics = list(dict.fromkeys(group_by or [])), list(dict.fromkeys(metrics))
-    filters = dict(filters or {})
+    filters = _bounds_in_names(dataset, dict(filters or {}), columns)
 
     if not metrics:
         raise Invalid(f"Pass at least one metric. Metrics of {dataset}: {', '.join(available)}.")
@@ -1671,12 +1721,23 @@ def aggregate(
                     "to break a metric down by it. To list rows, use query_data, e.g. "
                     f"SELECT {meant} FROM {dataset}."
                 )
+            if dataset == "orders" and re.search(r"without|(?:^|_)no_|with_|contain", name):
+                raise Invalid(
+                    f"{error.message} What an order contains is in order_items. Orders with "
+                    "no line of a category or item: dataset='order_items', metrics=['orders'], "
+                    "filters={'category': {'not': 'Beverages'}} and read orders_without."
+                )
             raise error
         if name != base:
             if base.startswith(_NO_SHARE) or base.endswith("_pct"):
                 raise Invalid(f"'{name}': {base} is an average, it has no shares. Use {base}.")
             shares[name] = base
     for name in [*group_by, *filters]:
+        if name in ("not", "min", "max", "above", "below") and name not in columns:
+            raise Invalid(
+                f"'{name}' is not a column: it goes inside the value of the column it is "
+                f"about, e.g. filters={{'category': {{'{name}': ...}}}}."
+            )
         if name not in columns:
             error = _suggest(f"column of {dataset}", name, columns)
             others = [t for t in tables_with(name) if t != dataset]
@@ -1693,6 +1754,13 @@ def aggregate(
                 raise Invalid(
                     f"Unknown column of {dataset} '{name}'. Did you mean {meant}? "
                     f"{dataset} calls it '{meant}': send that."
+                )
+            if dataset == "orders":
+                # filters={'has_beverage': false} for "orders with no beverage in them"
+                raise Invalid(
+                    f"{error.message} What an order contains is in order_items. Orders with "
+                    "no line of a category or item: dataset='order_items', metrics=['orders'], "
+                    "filters={'category': {'not': 'Beverages'}} and read orders_without."
                 )
             raise error
 
@@ -1789,13 +1857,60 @@ def aggregate(
     if dataset == "order_items" and "orders" in metrics and _excludes(excluded):
         # "How many orders had no beverage?" was answered 754 of 756 (right: 50)
         column = "category" if filters.get("category") else "item"
-        value = str(excluded["not"]).replace("'", "''")
+        inner = _matcher(columns[column], excluded["not"], everything, strict=False)
+        asked = column
+        if column == "item" and not any(inner(r["item"]) for r in everything):
+            # {'item': {'not': 'Beverage'}}: no item is called that, a category is
+            as_category = _matcher(columns["category"], excluded["not"], everything, False)
+            if any(as_category(r["category"]) for r in everything):
+                column, inner = "category", as_category
+        others = {k: v for k, v in applied.items() if k != asked}
+        lines = everything
+        for other, wanted in others.items():
+            test = _matcher(columns[other], wanted, everything, False)
+            lines = [r for r in lines if test(r[other])]
+        named = sorted({str(r[column]) for r in lines if inner(r[column])})
+        value = "', '".join(named) or str(excluded["not"])
         notes["note"] = (
             f"orders = orders with at least one line of another {column}; most of them have a "
-            f"'{value}' line too. Orders without any: query_data with SELECT COUNT(*) FROM sales "
-            "WHERE order_id NOT IN (SELECT order_id FROM sold_items WHERE "
-            f"{column} = '{value}'), and the same period."
+            f"'{value}' line too."
         )
+        if set(filters) == {asked} and named:
+            # The note used to give SQL for it; written with 'Beverage' it matched no line,
+            # and "755 of 755 orders had no beverage" was the answer.
+            paid = {o["order_id"] for o in data.table("orders") if o["status"] == "paid"}
+            with_it = {r["order_id"] for r in lines if inner(r[column])}
+            notes["orders_without"] = {
+                column: named,
+                "orders": len(paid - with_it),
+                "of_paid_orders": len(paid),
+            }
+            notes["note"] += (
+                f" Paid orders with no '{value}' line at all: orders_without.orders = "
+                f"{len(paid - with_it)} of {len(paid)}. That is the answer to 'how many "
+                f"orders had no {value}'."
+            )
+        else:
+            sql_value = (named[0] if named else str(excluded["not"])).replace("'", "''")
+            notes["note"] += (
+                " Orders without any: query_data with SELECT COUNT(*) FROM sales WHERE "
+                f"order_id NOT IN (SELECT order_id FROM sold_items WHERE {column} = "
+                f"'{sql_value}'), and the same period."
+            )
+    for column, wanted in filters.items():
+        # "Orders above 5,000 TRY" sent as {'min': 5000} counted the two of exactly 5,000
+        if not isinstance(wanted, dict) or columns[column].kind == "text":
+            continue
+        for end, strict_key in (("min", "above"), ("max", "below")):
+            bound = _bound(columns[column], wanted.get(end))
+            on_it = sum(1 for r in rows if r[column] is not None and float(r[column]) == bound)
+            if bound is not None and on_it:
+                notes["bounds"] = (
+                    f"{on_it} of the rows counted have {column} = {bound:g} exactly: '{end}' "
+                    f"includes it. If the user said '{strict_key}', 'over', 'under', 'more "
+                    f"than' or 'less than' {bound:g}, those do not count: {len(rows) - on_it} "
+                    f"rows are left ({{'{strict_key}': {bound:g}}} gives their figures)."
+                )
     return {
         **notes,
         "dataset": dataset,
