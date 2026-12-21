@@ -889,7 +889,8 @@ async def get_sales_report(
     period: CalendarPeriod = None,
     user_message: UserMessageOptional = None,
 ) -> dict[str, Any]:
-    """Paid sales for a date range, grouped by day, hour of day, weekday or channel.
+    """Paid sales for a date range, grouped by day, hour of day, weekday or channel; and how
+    many orders were cancelled in it (cancelled_orders).
 
     Use it for trends and comparisons (e.g. this week vs last week = two calls).
     """
@@ -900,7 +901,25 @@ async def get_sales_report(
             for key in ("orders", "revenue"):
                 whole = data[f"total_{key}"]
                 row[f"{key}_share_pct"] = round(100 * row[key] / whole, 1) if whole else None
+    # total_orders is paid orders. Without this figure the model went on to the Z report of
+    # two of the days and added those up: "3 cancelled orders" for 13.
+    data["cancelled_orders"] = await _cancelled_orders(date_from, date_to)
     return await _report(data, user_message)
+
+
+async def _cancelled_orders(date_from: str | None, date_to: str | None) -> int:
+    """Whole orders that were cancelled in these days. "How many orders were cancelled last
+    week?" was answered from the void report with its lines: "203 items cancelled across 67
+    orders" for 13 cancelled orders."""
+    count = await api.read(
+        "/analytics/sql",
+        {
+            "sql": "SELECT COUNT(*) AS n FROM orders WHERE status = 'cancelled'",
+            "date_from": date_from,
+            "date_to": date_to,
+        },
+    )
+    return count["rows"][0]["n"]
 
 
 @mcp.tool(annotations=READ)
@@ -979,10 +998,18 @@ async def get_void_report(
     period: CalendarPeriod = None,
     user_message: UserMessageOptional = None,
 ) -> dict[str, Any]:
-    """Voided/cancelled items by item and reason, with lost value. Useful for loss analysis."""
+    """Voided lines by item and reason, with lost value: for loss analysis. These are lines,
+    not orders: how many orders were cancelled is in cancelled_orders."""
     date_from, date_to = await _days(period, date_from, date_to, user_message)
     voids = await api.get("/reports/voids", date_from=date_from, date_to=date_to)
-    data = {"period": _period(date_from, date_to), "voids": voids}
+    data = {
+        "period": _period(date_from, date_to),
+        "cancelled_orders": await _cancelled_orders(date_from, date_to),
+        "note": "cancelled_orders is the number of whole orders that were cancelled. voids "
+        "are single lines (of cancelled orders, and lines removed from other orders): do not "
+        "count them as orders.",
+        "voids": voids,
+    }
     data = _fit(data, "voids", "The largest values come first; ask for fewer days for the rest.")
     return await _report(data, user_message)
 

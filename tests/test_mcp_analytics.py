@@ -433,3 +433,23 @@ async def test_reading_a_table_that_does_not_exist_is_not_a_failed_save(pos_api)
         assert "NOT SAVED" not in text
         result, text = await call(client, "get_order", {"order_id": 10**20})
         assert result.is_error and "less than or equal" in text
+
+
+async def test_the_void_report_counts_cancelled_orders_apart_from_voided_lines(pos_api):
+    """ "How many orders were cancelled last week?" was answered with the voided lines."""
+    async with Client(mcp) as client:
+        report = data(await client.call_tool("get_void_report", {"period": "last_7_days"}))
+        sales = data(await client.call_tool("get_sales_report", {"period": "last_7_days"}))
+        counted = data(
+            await client.call_tool(
+                "query_data",
+                {
+                    "sql": "SELECT COUNT(*) AS n FROM orders WHERE status = 'cancelled'",
+                    "period": "last_7_days",
+                },
+            )
+        )
+    assert report["cancelled_orders"] == counted["rows"][0]["n"] > 0
+    assert sales["cancelled_orders"] == report["cancelled_orders"]
+    assert report["cancelled_orders"] < sum(row["quantity"] for row in report["voids"])
+    assert "do not count them as orders" in report["note"]
