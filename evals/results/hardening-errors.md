@@ -12,10 +12,12 @@ expected to get wrong. The code changed between the rounds.
 | `@hardening-round3` | 154/162 | 51/63 (21 cases) | 205/225 (91%) |
 | `@hardening-round4` | 151/162 | 70/93 (31 cases) | 221/255 (87%) |
 | `@hardening-final`, 7 cases only | 8/9 | 10/12 | 18/21 |
+| `@full-after-hardening`, 2026-12-21 | 153/162 | 64/93 (31 cases) | 217/255 (85%) |
 
 The older cases did not improve beyond run-to-run noise (151 to 157). The 21 hard cases in
-both rounds scored 51/63 twice: some got better, others worse. There was no full run after
-the last fixes; `final` covers only the cases they were about.
+both rounds scored 51/63 twice: some got better, others worse. `final` covers only the
+cases the last fixes were about; the full run after them is `@full-after-hardening`, see
+the end of this file.
 
 The expected answers of three hard cases were widened after a correct answer had failed:
 `hard-never-ordered` (a cancelled order may count or not), `hard-no-such-table` and
@@ -61,3 +63,37 @@ The expected answers of three hard cases were widened after a correct answer had
 | `write-new-dine-in` | 1/3 | misspells Ayran, invents kitchen notes; one order was saved with one spicy and one not spicy for "2 spicy" |
 
 Sometimes the model ends with an empty answer, or makes up a figure (30 pizzas).
+
+## The full run after the last fixes (`@full-after-hardening`, 2026-12-21)
+
+All 85 cases, 3 runs each, on `main` after this branch was merged: 217/255 (85%), against
+221/255 in round 4. Passed per run: 73, 68, 76. The last fixes did not move the total
+beyond run-to-run noise. The right tool was chosen in every run; what fails is the figure.
+
+The run was on a Monday, when "last week" and the last seven days differ by one day only
+(round 4 was on a Wednesday), so the date cases are not fully comparable.
+
+| Case | Round 4 | Now | What happens now |
+|---|---:|---:|---|
+| `hard-worst-day` | 0/3 | 3/3 | |
+| `report-top3-revenue-yesterday` | 1/3 | 3/3 | |
+| `hard-top-supplier` | 0/3 | 2/3 | one run found no purchases and said so |
+| `hard-vegetarian-share` | 1/3 | 2/3 | counts one vegetarian item instead of all |
+| `hard-dine-in-share` | 1/3 | 2/3 | 70.9% for 71% |
+| `hard-no-shows` | 1/3 | 2/3 | `list_reservations` without dates |
+| `write-new-dine-in` | 1/3 | 2/3 | "Ayrık" for Ayran |
+| `hard-orders-without-drinks` | 0/3 | 1/3 | the last seven days; "of 672 orders, 5847" |
+| `hard-cancel-rate` | 1/3 | 0/3 | `get_void_report`: voided lines as cancelled orders |
+| `hard-yesterday-vs-week-ago` | 3/3 | 0/3 | takes 14 December for a week before the 20th |
+| `hard-big-orders` | 3/3 | 1/3 | the last seven days for "last week" |
+| `hard-baklava-income` | 2/3 | 1/3 | the last seven days for "last week" |
+| `hard-one-order-customers` | 1/3 | 1/3 | 933 for 57 |
+| `hard-not-on-the-menu` | 3/3 | 1/3 | asks which dish was meant instead of saying no pizza is sold |
+| `analytics-delivery-revenue` | 0/3 | 1/3 | the last seven days for "last week" |
+| `analytics-best-weekday` | 3/3 | 1/3 | names Saturday or Friday; Sunday is right |
+
+"Last week" answered with the last seven days is the largest group: four cases, and the
+model sometimes says so itself and still gives the wrong figure.
+
+Wrong without an error: "0 refunds" from `get_sales_report` (26,587.61 TRY were refunded),
+a stock value of 189,007.3 for 189,000.73, and two empty answers.
