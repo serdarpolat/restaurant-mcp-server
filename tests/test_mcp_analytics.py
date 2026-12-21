@@ -322,9 +322,11 @@ async def test_a_report_about_other_days_than_the_user_named_is_refused(pos_api)
         assert not result.is_error
 
 
-async def test_a_report_about_more_days_than_the_user_named_says_so(pos_api):
-    """ "Yesterday's top 5" was answered with the week's ranking."""
+async def test_the_period_the_user_named_decides_over_days_that_overlap_it(pos_api):
+    """ "Yesterday's top 5" was answered with the week's ranking, and "last week" with the
+    last seven days. A note on the figures did not stop the model presenting them."""
     ask = "What were yesterday's top 5 best-selling items?"
+    week_ask = "How much of last week's revenue came from delivery?"
     async with Client(mcp) as client:
         week = data(
             await client.call_tool("get_top_items", {"period": "last_7_days", "user_message": ask})
@@ -332,8 +334,52 @@ async def test_a_report_about_more_days_than_the_user_named_says_so(pos_api):
         day = data(
             await client.call_tool("get_top_items", {"date_from": "yesterday", "user_message": ask})
         )
-    assert next(iter(week)) == "check" and "Do not present them as yesterday" in week["check"]
-    assert "check" not in day
+        named = data(await client.call_tool("get_sales_report", {"period": "last_week"}))
+        for tool, args in (
+            ("get_sales_report", {"date_from": "-6", "date_to": "today", "group_by": "channel"}),
+            ("get_sales_report", {"date_from": "-7", "date_to": "yesterday"}),
+            ("get_business_overview", {}),
+            ("get_business_overview", {"period": "last_7_days"}),
+            ("analyze", {"dataset": "orders", "metrics": ["revenue"], "date_from": "-6"}),
+        ):
+            if args.get("date_from") == "-6" and "date_to" not in args:
+                args["date_to"] = "today"
+            got = data(await client.call_tool(tool, args | {"user_message": week_ask}))
+            window = got.get("period") if isinstance(got.get("period"), dict) else got
+            assert (window["date_from"], window["date_to"]) == (
+                named["date_from"],
+                named["date_to"],
+            ), (tool, args)
+            assert "check" not in got
+    assert week == day and "check" not in week
+
+
+async def test_the_period_the_user_named_leaves_other_calls_alone(pos_api):
+    """A comparison names no single period; days that do not touch it are still refused;
+    SQL without a period keeps all its days."""
+    async with Client(mcp) as client:
+        compare = "Was last week better than the week before?"
+        args = {"date_from": "-6", "date_to": "today"}
+        loose = data(await client.call_tool("get_sales_report", args | {"user_message": compare}))
+        plain = data(await client.call_tool("get_sales_report", args))
+        assert (loose["date_from"], loose["date_to"]) == (plain["date_from"], plain["date_to"])
+
+        ask = "How many orders did we take last week?"
+        result, text = await call(
+            client, "get_sales_report", {"period": "today", "user_message": ask}
+        )
+        assert result.is_error and "The user asked about last week" in text
+
+        sql = {"sql": "SELECT COUNT(*) AS n FROM sales"}
+        every = data(await client.call_tool("query_data", sql))
+        still = data(await client.call_tool("query_data", sql | {"user_message": ask}))
+        week = data(
+            await client.call_tool(
+                "query_data", sql | {"period": "last_7_days", "user_message": ask}
+            )
+        )
+        named = data(await client.call_tool("query_data", sql | {"period": "last_week"}))
+    assert every["rows"] == still["rows"] and week["rows"] == named["rows"]
 
 
 async def test_a_period_and_the_same_dates_are_said_twice_not_refused(pos_api):

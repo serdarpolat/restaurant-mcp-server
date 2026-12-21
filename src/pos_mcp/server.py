@@ -434,18 +434,62 @@ def _range(date_from: str | int | None, date_to: str | int | None) -> list[str |
 
 
 async def _days(
-    period: str | None, date_from: str | int | None, date_to: str | int | None
+    period: str | None,
+    date_from: str | int | None,
+    date_to: str | int | None,
+    user_message: str | None = None,
 ) -> list[str | None]:
     """A classic report's days: date_from/date_to, or a period name. The API says which
     days a name covers, so "last week" is the same week in every tool. Asked about last
     week, a model sent date_from='-6', date_to='today' to the sales report: Tuesday to
     Monday, not the week."""
+    said = await _said_period(period, date_from, date_to, user_message, "today")
+    if said:
+        return [said["date_from"], said["date_to"]]
     if period:
         info = await api.get("/analytics/period", period=period)
         if date_from is not None or date_to is not None:
             _same_days(period, info, _range(date_from, date_to))
         return [info["date_from"], info["date_to"]]
     return _range(date_from, date_to)
+
+
+async def _said_period(
+    period: str | None,
+    date_from: str | int | None,
+    date_to: str | int | None,
+    user_message: str | None,
+    default: str | None,
+) -> dict[str, Any] | None:
+    """The period the user named, when this call is about other days that overlap it.
+
+    The user's word decides, as a period name does over dates (_same_days). A note on the
+    figures ("these cover 15 to 21 December, do not present them as last week") did not:
+    the model read it and answered with the figures, or said it would call again and
+    stopped. Days that do not touch the period are left to _report, which refuses them;
+    so is "today", where a model may look at more days on purpose. `default` is the period
+    of a call without one; None leaves such a call as it is.
+    """
+    asked = asked_period(user_message)
+    if not asked or asked == "today":
+        return None
+    try:
+        if date_from is not None or date_to is not None:
+            days = _range(date_from, date_to)
+            start, end = sorted(d for d in (days[0] or days[1], days[1] or days[0]) if d)
+        elif period or default:
+            sent = await api.get("/analytics/period", period=period or default)
+            start, end = sent["date_from"], sent["date_to"]
+        else:
+            return None
+        said = await api.get("/analytics/period", period=asked)
+    except ToolError:  # the call is refused for what is wrong with it, further on
+        return None
+    if (start, end) == (said["date_from"], said["date_to"]):
+        return None
+    if end < said["date_from"] or start > said["date_to"]:
+        return None
+    return {**said, "period": asked}
 
 
 def _same_days(period: str, info: dict[str, Any], days: list[str | None]) -> None:
@@ -849,7 +893,7 @@ async def get_sales_report(
 
     Use it for trends and comparisons (e.g. this week vs last week = two calls).
     """
-    date_from, date_to = await _days(period, date_from, date_to)
+    date_from, date_to = await _days(period, date_from, date_to, user_message)
     data = await api.get("/reports/sales", date_from=date_from, date_to=date_to, group_by=group_by)
     if group_by != "day":  # a share worked out by the model came out as 69.56 instead of 69.52
         for row in data["rows"]:
@@ -884,7 +928,7 @@ async def get_top_items(
 ) -> dict[str, Any]:
     """Menu items ranked by units sold (sort='quantity') or by revenue (sort='revenue') in a
     date range, best first (worst first with order='asc'). The rows are already ranked."""
-    date_from, date_to = await _days(period, date_from, date_to)
+    date_from, date_to = await _days(period, date_from, date_to, user_message)
     items = await api.get(
         "/reports/top-items",
         date_from=date_from,
@@ -916,7 +960,7 @@ async def get_staff_performance(
 ) -> dict[str, Any]:
     """Orders, revenue and average ticket of the waiters and cashiers who took the orders,
     highest revenue first. Cooks are not in it: which cook made a dish is not recorded."""
-    date_from, date_to = await _days(period, date_from, date_to)
+    date_from, date_to = await _days(period, date_from, date_to, user_message)
     staff = await api.get("/reports/staff", date_from=date_from, date_to=date_to)
     return await _report(
         {
@@ -936,7 +980,7 @@ async def get_void_report(
     user_message: UserMessageOptional = None,
 ) -> dict[str, Any]:
     """Voided/cancelled items by item and reason, with lost value. Useful for loss analysis."""
-    date_from, date_to = await _days(period, date_from, date_to)
+    date_from, date_to = await _days(period, date_from, date_to, user_message)
     voids = await api.get("/reports/voids", date_from=date_from, date_to=date_to)
     data = {"period": _period(date_from, date_to), "voids": voids}
     data = _fit(data, "voids", "The largest values come first; ask for fewer days for the rest.")
@@ -985,8 +1029,14 @@ RowLimit = Annotated[int, Field(ge=1, le=200, description="Rows to return.")]
 
 
 async def _span(
-    period: str | None, date_from: str | int | None, date_to: str | int | None
+    period: str | None,
+    date_from: str | int | None,
+    date_to: str | int | None,
+    user_message: str | None = None,
+    default: str | None = "last_30_days",
 ) -> dict[str, Any]:
+    if await _said_period(period, date_from, date_to, user_message, default):
+        return {"period": asked_period(user_message)}
     if period and (date_from is not None or date_to is not None):
         date_from, date_to = await _days(period, date_from, date_to)
         return {"period": period}
@@ -1008,7 +1058,9 @@ async def get_business_overview(
 
     Start here for "how are we doing", revenue, profit, cost and comparison questions.
     """
-    data = await api.get("/analytics/overview", **await _span(period, date_from, date_to))
+    data = await api.get(
+        "/analytics/overview", **await _span(period, date_from, date_to, user_message)
+    )
     return await _report(data, user_message)
 
 
@@ -1043,7 +1095,7 @@ async def get_menu_performance(
     """
     data = await api.get(
         "/analytics/menu",
-        **await _span(period, date_from, date_to),
+        **await _span(period, date_from, date_to, user_message),
         category=category,
         sort_by=sort_by,
         order=order,
@@ -1083,7 +1135,7 @@ async def get_customer_insights(
     """
     data = await api.get(
         "/analytics/customers",
-        **await _span(period, date_from, date_to),
+        **await _span(period, date_from, date_to, user_message),
         customer=customer,
         segment=segment,
         sort_by=sort_by,
@@ -1116,7 +1168,7 @@ async def get_item_pairs(
     strongly (lift). Use it for combos, upsell ideas and "what goes with X"."""
     data = await api.get(
         "/analytics/pairs",
-        **await _span(period, date_from, date_to),
+        **await _span(period, date_from, date_to, user_message),
         item=item,
         category=category,
         sort_by=sort_by,
@@ -1137,7 +1189,9 @@ async def get_labor_report(
     a share of revenue, revenue per labor hour; per waiter the orders, revenue, tips, voids
     and rating (best_waiters names the leader of each); per courier the deliveries, minutes,
     late share and rating; staffing against orders by weekday and by hour."""
-    data = await api.get("/analytics/labor", **await _span(period, date_from, date_to))
+    data = await api.get(
+        "/analytics/labor", **await _span(period, date_from, date_to, user_message)
+    )
     return await _report(data, user_message)
 
 
@@ -1156,7 +1210,9 @@ async def get_inventory_report(
     use it for "what can we not sell if we run out of X".
     For the stock level alone use get_inventory."""
     data = await api.get(
-        "/analytics/inventory", **await _span(period, date_from, date_to), ingredient=ingredient
+        "/analytics/inventory",
+        **await _span(period, date_from, date_to, user_message),
+        ingredient=ingredient,
     )
     return await _report(data, user_message)
 
@@ -1171,7 +1227,9 @@ async def get_service_quality(
     """How well service ran: kitchen times by station, hour and item; delivery times and
     late share by zone, courier and source; guest ratings and the latest bad reviews;
     refunds, voids and discounts by reason; cancelled orders; reservation no-shows."""
-    data = await api.get("/analytics/service", **await _span(period, date_from, date_to))
+    data = await api.get(
+        "/analytics/service", **await _span(period, date_from, date_to, user_message)
+    )
     return await _report(data, user_message)
 
 
@@ -1241,7 +1299,7 @@ async def analyze(
     filter status yourself. Totals cover every row, also those cut off by limit. describe_data
     lists every column and metric; a wrong name is answered with the valid ones.
     """
-    span = await _span(period, date_from, date_to)
+    span = await _span(period, date_from, date_to, user_message)
     data = await api.read(
         "/analytics/query",
         {
@@ -1290,7 +1348,12 @@ async def query_data(
     SELECT item, quantity, unit FROM recipes WHERE ingredient = 'Ground Beef'
     """
     data = await api.read(
-        "/analytics/sql", {"sql": sql, **await _span(period, date_from, date_to), "limit": limit}
+        "/analytics/sql",
+        {
+            "sql": sql,
+            **await _span(period, date_from, date_to, user_message, default=None),
+            "limit": limit,
+        },
     )
     data = _fit(
         data,
