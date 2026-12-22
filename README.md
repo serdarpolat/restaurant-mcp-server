@@ -38,7 +38,8 @@ cannot answer - is in [docs/QUESTIONS.md](docs/QUESTIONS.md).
 
 Pick one. Each option creates its own demo database (90 days of realistic sales) on first
 start, which takes about 15 seconds. The demo data is regenerated when it is more than a day
-old, so "today" always has sales.
+old, so "today" always has sales. You can turn that off on the web chat's Data page or with
+`POS_DEMO_REFRESH=0`.
 
 ### Option 1: Claude Desktop, zero setup (recommended)
 
@@ -198,6 +199,9 @@ server. With a model in LM Studio, the default, nothing leaves your computer.
 - API keys are stored unencrypted in `~/.restaurant-mcp-server/providers.json`. They are never
   sent back to the page, and a saved key is dropped when you change the provider's address.
 - `POS_WEB_LLM_URL` sets the address of the first provider, before you have changed any.
+- **Data page:** see what the database holds, replace it with new demo data (30 days to a
+  year), and choose whether old demo data is replaced on start. Replacing deletes everything,
+  including orders you made in the chat; the page asks first.
 - Chats are kept in memory only and are gone when the server stops.
 
 To work on the page, run `uv run --extra web restaurant-pos-web` and, in `web/`, `npm run dev`
@@ -363,6 +367,7 @@ Run `restaurant-pos-api` and open http://127.0.0.1:8000/docs for the interactive
 | Analytics | `GET /analytics/schema`, `POST /analytics/query`, `POST /analytics/sql`, `GET /analytics/overview`, `/menu`, `/customers`, `/pairs`, `/labor`, `/inventory`, `/service` |
 | Reservations | `GET /reservations?date_from=&date_to=&status=&table=&guest=` |
 | Audit | `GET /audit-log` |
+| Data | `GET /data`, `POST /data/regenerate`, `PUT /data/auto-refresh` |
 
 Design choices that matter when an AI agent is the client:
 
@@ -406,7 +411,8 @@ What is recorded, table by table, is in [docs/QUESTIONS.md](docs/QUESTIONS.md#th
 
 **All of it is generated.** Customer names and emails are made up; nothing comes from real
 people. Timestamps are timezone-aware (`RESTAURANT_TZ`, default `Europe/Istanbul`).
-An older demo database is rebuilt automatically when the schema changes.
+An older demo database is rebuilt automatically when the schema changes, unless the automatic
+refresh is off.
 
 ## Evals: does the model pick the right tool?
 
@@ -682,7 +688,8 @@ check the order in the POS, not the chat.
 - [ ] More models in the comparison
 - [x] Web chat with a local model
 - [x] Web chat: add model providers in the page
-- [ ] Web chat: manage the demo data, load your own data
+- [x] Web chat: manage the demo data
+- [ ] Web chat: load your own data
 - [ ] Authentication, then a read-only connection to a real POS
 - [x] Demo video
 

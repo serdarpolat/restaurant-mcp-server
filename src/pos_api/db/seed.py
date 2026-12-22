@@ -48,6 +48,7 @@ from pos_api.db.database import (
 )
 from pos_api.db.models import (
     Category,
+    DataInfo,
     DiningTable,
     Expense,
     ExpenseCategory,
@@ -1520,6 +1521,7 @@ def seed(
 ) -> None:
     now = now or datetime.now(RESTAURANT_TZ).replace(microsecond=0)
     db_engine = db_engine or engine
+    auto_refresh = data_info(db_engine).auto_refresh  # the user's choice outlives the data
     if reset:
         drop_db_and_tables(db_engine)
     create_db_and_tables(db_engine)
@@ -1536,6 +1538,9 @@ def seed(
         seed_reservations(session, ctx, now)
         seed_shifts(session, ctx, now)
         seed_expenses(session, ctx, now)
+        for old in session.exec(select(DataInfo)).all():
+            session.delete(old)
+        session.add(DataInfo(days=days, created_at=datetime.now(UTC), auto_refresh=auto_refresh))
         session.commit()
 
         if verbose:
@@ -1551,6 +1556,18 @@ def seed(
             print("Below reorder level:", ", ".join(i.name for i in low) or "none")
 
 
+def data_info(db_engine: Engine) -> DataInfo:
+    """The database's own row about itself; defaults if it has none yet."""
+    if not inspect(db_engine).has_table(DataInfo.__tablename__):
+        return DataInfo()
+    with Session(db_engine) as session:
+        return session.exec(select(DataInfo)).first() or DataInfo()
+
+
+def refresh_allowed_by_env() -> bool:
+    return os.getenv("POS_DEMO_REFRESH", "1") != "0"
+
+
 def schema_outdated(db_engine: Engine) -> bool:
     """Does an existing database lack a table or column the current models have?"""
     from pos_api.db import models  # noqa: F401  (registers the tables)
@@ -1561,6 +1578,8 @@ def schema_outdated(db_engine: Engine) -> bool:
         return False  # a new database: nothing to upgrade
     for table in SQLModel.metadata.sorted_tables:
         if table.name not in existing:
+            if table.name == DataInfo.__tablename__:
+                continue  # can be added to a database that has everything else
             return True
         columns = {c["name"] for c in inspector.get_columns(table.name)}
         if any(c.name not in columns for c in table.columns):
@@ -1570,7 +1589,7 @@ def schema_outdated(db_engine: Engine) -> bool:
 
 def ensure_demo_data(
     db_engine: Engine | None = None,
-    days: int = DAYS,
+    days: int | None = None,
     max_age_days: int = 1,
     now: datetime | None = None,
 ) -> str:
@@ -1578,18 +1597,22 @@ def ensure_demo_data(
 
     Seeds an empty database, and regenerates one whose newest order is older than
     `max_age_days` so that "today" always has data when someone tries the project.
-    Set POS_DEMO_REFRESH=0 to keep an old database untouched.
+    Set POS_DEMO_REFRESH=0, or turn it off in the web chat (DataInfo), to keep an old
+    database untouched. Without `days`, new data covers as many days as the old did.
     A database created by an older version of the project (missing tables or columns)
     is rebuilt as well: the demo data has no migrations.
     Returns "seeded", "refreshed", "upgraded" or "fresh".
     """
     now = now or datetime.now(RESTAURANT_TZ).replace(microsecond=0)
     db_engine = db_engine or engine
+    info = data_info(db_engine)
+    days = days or info.days or DAYS
+    may_replace = refresh_allowed_by_env() and info.auto_refresh
     if schema_outdated(db_engine):
-        if os.getenv("POS_DEMO_REFRESH", "1") == "0":
+        if not may_replace:
             raise SystemExit(
-                "The demo database was created by an older version and POS_DEMO_REFRESH=0 "
-                "forbids rebuilding it. Delete it, or unset POS_DEMO_REFRESH."
+                "The demo database was created by an older version, and replacing it is turned "
+                f"off (POS_DEMO_REFRESH=0 or in the web chat). Move or delete it: {db_engine.url}"
             )
         seed(reset=True, days=days, db_engine=db_engine, now=now, verbose=False)
         return "upgraded"
@@ -1602,7 +1625,7 @@ def ensure_demo_data(
     if newest.tzinfo is None:
         newest = newest.replace(tzinfo=UTC)
     stale = now - newest > timedelta(days=max_age_days)
-    if stale and os.getenv("POS_DEMO_REFRESH", "1") != "0":
+    if stale and may_replace:
         seed(reset=True, days=days, db_engine=db_engine, now=now, verbose=False)
         return "refreshed"
     return "fresh"

@@ -1,6 +1,6 @@
 /** Model providers and the model in use, shared by the chat and the models page. */
 import { computed, ref } from 'vue'
-import { errorOf } from './chat'
+import { call, messageOf } from './api'
 
 export type Kind = 'openai' | 'anthropic'
 export type Provider = { id: string; name: string; kind: Kind; base_url: string; has_key: boolean }
@@ -21,22 +21,6 @@ export const activeProvider = computed(() =>
 )
 /** Why there is no model to talk to; empty while one is chosen. */
 export const problem = ref('')
-
-/** Calls the chat server. Throws an Error with a message for the user. */
-async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
-  let response: Response
-  try {
-    response = await fetch(`/api/${path}`, {
-      method,
-      headers: body === undefined ? {} : { 'Content-Type': 'application/json' },
-      body: body === undefined ? undefined : JSON.stringify(body),
-    })
-  } catch {
-    throw new Error('The chat server cannot be reached. Start it with: restaurant-pos-web')
-  }
-  if (!response.ok) throw new Error(await errorOf(response))
-  return (await response.json()) as T
-}
 
 export async function refresh() {
   state.value = await call<State>('GET', 'providers')
@@ -85,8 +69,6 @@ export async function removeProvider(id: string) {
   await refresh()
   if (!active.value) problem.value = 'Choose a model to go on.'
 }
-
-export const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error))
 
 /** Does this address stay on the user's own computer? */
 export function isLocal(url: string): boolean {

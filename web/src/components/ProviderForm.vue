@@ -2,9 +2,9 @@
 import { LoaderCircle } from '@lucide/vue'
 import { computed, ref, useId } from 'vue'
 import { Button } from '@/components/ui/button'
+import { messageOf } from '@/lib/api'
 import {
   isLocal,
-  messageOf,
   type Preset,
   type Provider,
   type ProviderInput,

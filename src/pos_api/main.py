@@ -10,6 +10,7 @@ from pos_api.errors import DomainError
 from pos_api.routers import (
     analytics,
     audit,
+    data,
     inventory,
     menu,
     orders,
@@ -60,5 +61,6 @@ for module in (
     staff,
     users,
     audit,
+    data,
 ):
     app.include_router(module.router)

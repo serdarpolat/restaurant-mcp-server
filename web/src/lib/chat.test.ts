@@ -1,5 +1,6 @@
 import { expect, test } from 'vitest'
 import { applyEvent, type ChatEvent, endTurn, newTurn, readEvents } from './chat'
+import { localDate } from './data'
 import { renderMarkdown } from './markdown'
 import { toSections } from './results'
 
@@ -58,4 +59,8 @@ test('results become facts and tables', () => {
 test('answers cannot load images or run HTML', () => {
   const html = renderMarkdown('![x](https://evil.example/?d=1) <img src=x onerror=alert(1)>')
   expect(html).not.toContain('<img')
+})
+
+test('data dates are the restaurant’s, not the browser’s', () => {
+  expect(localDate('2026-12-22T00:30:00+03:00', true)).toBe('22 Dec 2026, 00:30')
 })
