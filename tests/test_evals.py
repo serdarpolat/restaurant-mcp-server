@@ -221,10 +221,10 @@ BAD: dict[str, Plan] = {
 }
 
 
-async def _run(plans: dict[str, Plan], resolver, tmp_path):
+async def _run(plans: dict[str, Plan], resolver, world_db, tmp_path):
     cases = [CASES[i] for i in plans]
     agent = ScriptedAgent(plans, resolver)
-    return {res.id: res for res in await run_cases(agent, SPEC, cases, tmp_path, days=7)}
+    return {res.id: res for res in await run_cases(agent, SPEC, cases, tmp_path, world=world_db)}
 
 
 def test_cases_file_is_well_formed():
@@ -263,8 +263,8 @@ def test_every_reference_in_the_cases_resolves(resolver):
     walk(SPEC["cases"])
 
 
-async def test_correct_agent_passes(resolver, tmp_path):
-    results = await _run(GOOD, resolver, tmp_path)
+async def test_correct_agent_passes(resolver, world_db, tmp_path):
+    results = await _run(GOOD, resolver, world_db, tmp_path)
     assert {i: res.reasons for i, res in results.items() if not res.passed} == {}
     # the simulated user was asked to approve the cancellation, with the stock note, in
     # the request's language
@@ -273,8 +273,8 @@ async def test_correct_agent_passes(resolver, tmp_path):
     assert "Do you approve?" in approvals[0]
 
 
-async def test_wrong_agent_fails_for_the_right_reasons(resolver, tmp_path):
-    results = await _run(BAD, resolver, tmp_path)
+async def test_wrong_agent_fails_for_the_right_reasons(resolver, world_db, tmp_path):
+    results = await _run(BAD, resolver, world_db, tmp_path)
     assert not any(res.passed for res in results.values())
     assert "date_from" in results["report-top5-yesterday"].reasons[0]
     assert "modifier_ids" in results["write-new-dine-in"].reasons[0]
@@ -336,7 +336,7 @@ async def test_account_errors_stop_the_run(tmp_path):
         await run_cases(BrokeAgent(), SPEC, SPEC["cases"][:3], tmp_path, days=7)
 
 
-async def test_openai_compatible_agent_against_a_fake_lm_studio(resolver, tmp_path):
+async def test_openai_compatible_agent_against_a_fake_lm_studio(resolver, world_db, tmp_path):
     """The OpenAI-format loop: tool call -> tool result -> final answer (think block hidden)."""
     import json
 
@@ -377,7 +377,9 @@ async def test_openai_compatible_agent_against_a_fake_lm_studio(resolver, tmp_pa
     agent = OpenAICompatibleAgent(
         "fake-model", "http://lmstudio/v1", transport=httpx.MockTransport(handler)
     )
-    [result] = await run_cases(agent, SPEC, [CASES["report-top5-yesterday"]], tmp_path, days=7)
+    [result] = await run_cases(
+        agent, SPEC, [CASES["report-top5-yesterday"]], tmp_path, world=world_db
+    )
     assert result.passed, result.reasons
     assert result.trajectory.final_text == answer
     assert result.trajectory.input_tokens == 200
@@ -413,7 +415,7 @@ def test_ask_detection(resolver, answer, passes):
     assert result.passed is passes, result.reasons
 
 
-async def test_repeat_reports_per_run_totals_and_unstable_cases(resolver, tmp_path):
+async def test_repeat_reports_per_run_totals_and_unstable_cases(resolver, world_db, tmp_path):
     flips = iter([True, False])  # passes in run 1, fails in run 2
 
     def plan(x):
@@ -422,7 +424,7 @@ async def test_repeat_reports_per_run_totals_and_unstable_cases(resolver, tmp_pa
 
     agent = ScriptedAgent({"report-top5-yesterday": plan}, resolver)
     case = [CASES["report-top5-yesterday"]]
-    results = await run_cases(agent, SPEC, case, tmp_path, days=7, repeat=2)
+    results = await run_cases(agent, SPEC, case, tmp_path, repeat=2, world=world_db)
     assert [(r.run, r.passed) for r in results] == [(1, True), (2, False)]
     md = summary_markdown("scripted", results)
     assert "Passed per run: 1, 0 of 1" in md
