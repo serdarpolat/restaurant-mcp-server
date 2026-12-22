@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
-import { ask, byAge, type Chat, chatOf, chats, create, load, removeAll } from './chats'
+import { answer, ask, byAge, type Chat, chatOf, chats, create, load, removeAll } from './chats'
+import type { ApprovalPart } from './chat'
 
 /** A browser's storage: entries are its own keys. */
 function storage(limit = Infinity) {
@@ -60,6 +61,69 @@ test('an answer cut off by closing the page says so', () => {
   load()
   expect(chats.value).toHaveLength(1)
   expect(chatOf('x')!.turns[0]).toMatchObject({ running: false, error: expect.any(String) })
+})
+
+/** A chat stopped at an approval, and what a page opened at that moment reads. */
+async function atApproval() {
+  let send!: (event: object) => void
+  let close!: () => void
+  const body = new ReadableStream<Uint8Array>({
+    start(controller) {
+      send = (event) => controller.enqueue(new TextEncoder().encode(`data: ${JSON.stringify(event)}\n\n`))
+      close = () => controller.close()
+    },
+  })
+  const approvals = vi.fn(async () => Response.json({}))
+  vi.stubGlobal('fetch', (url: string) =>
+    url === '/api/chat' ? Promise.resolve(new Response(body)) : approvals(),
+  )
+  const chat = create('Pay')
+  const done = ask(chat, 'Pay')
+  const part = () => chat.turns[0]!.parts[1] as ApprovalPart
+  const reopened = () => {
+    const saved = { ...box }
+    removeAll()
+    Object.assign(box, saved)
+    load()
+    return chatOf(chat.id)!.turns[0]!.parts
+  }
+  send({ type: 'start', conversation_id: 'c' })
+  send({ type: 'tool_start', id: 't', name: 'pay_order', args: {} })
+  send({ type: 'approval', id: 'a', message: 'Pay?' })
+  await vi.waitFor(() => expect(part()).toBeDefined())
+  return { send, end: async () => (close(), await done), part, reopened, approvals }
+}
+
+test('closing the page keeps an approval nobody answered', async () => {
+  const { end, reopened } = await atApproval()
+  expect(reopened()).toMatchObject([{ state: 'stopped' }, { state: 'stopped' }])
+  await end()
+})
+
+test('closing the page right after the click does not say that nothing changed', async () => {
+  const { end, part, reopened } = await atApproval()
+  expect(await answer(part(), true)).toBe('')
+  expect(reopened()).toMatchObject([{ state: 'stopped' }, { state: 'unknown' }])
+  await end()
+})
+
+test('closing the page keeps what was approved and done', async () => {
+  const { send, end, part, reopened } = await atApproval()
+  await answer(part(), true)
+  send({ type: 'approval_end', id: 'a', approved: true })
+  send({ type: 'tool_end', id: 't', error: false, result: '{}' })
+  await vi.waitFor(() => expect(part().state).toBe('approved'))
+  await vi.waitFor(() => expect(Object.values(box)[0]).toContain('"done"'))
+  expect(reopened()).toMatchObject([{ state: 'done' }, { state: 'approved' }])
+  await end()
+})
+
+test('a click the server refuses can be repeated', async () => {
+  const { end, part, approvals } = await atApproval()
+  approvals.mockResolvedValue(Response.json({ detail: 'No longer waiting.' }, { status: 404 }))
+  expect(await answer(part(), true)).toBe('No longer waiting.')
+  expect(part()).toMatchObject({ state: 'waiting', sent: undefined })
+  await end()
 })
 
 test('the oldest chat makes room when the storage is full', async () => {

@@ -12,7 +12,10 @@ export type ApprovalPart = {
   kind: 'approval'
   id: string
   message: string
-  state: 'waiting' | 'approved' | 'declined' | 'stopped'
+  /** unknown: approved, but the answer broke off before the server confirmed it */
+  state: 'waiting' | 'approved' | 'declined' | 'stopped' | 'unknown'
+  /** The button the user clicked, until the server confirms it. */
+  sent?: boolean
 }
 export type TextPart = { kind: 'text'; text: string; open: boolean }
 export type Part = TextPart | ToolPart | ApprovalPart
@@ -88,8 +91,30 @@ export function endTurn(turn: Turn): void {
   turn.running = false
   for (const part of turn.parts) {
     if (part.kind === 'text') part.open = false
+    else if (part.kind === 'approval' && part.state === 'waiting' && part.sent !== undefined)
+      part.state = part.sent ? 'unknown' : 'declined'
     else if (part.state === 'running' || part.state === 'waiting') part.state = 'stopped'
   }
+}
+
+const ASKS_FIRST = ['cancel_order', 'void_order_item', 'pay_order', 'record_stock_purchase']
+const SAVES_AT_ONCE = ['create_order', 'add_items_to_order']
+
+/** Did this turn change the restaurant's data in a way that asking again would repeat?
+ * maybe: it broke off while an action was running. */
+export function changedData(turn: Turn): 'no' | 'maybe' | 'yes' {
+  let found: 'no' | 'maybe' = 'no'
+  for (const [index, part] of turn.parts.entries()) {
+    if (part.kind !== 'tool' || part.state === 'failed') continue
+    if (ASKS_FIRST.includes(part.name)) {
+      // The tools of a turn run one after the other: the next approval is this tool's.
+      const next = turn.parts.slice(index + 1).find((other) => other.kind !== 'text')
+      if (next?.kind !== 'approval' || !['approved', 'unknown'].includes(next.state)) continue
+    } else if (!SAVES_AT_ONCE.includes(part.name) || part.result.includes('ASK_USER')) continue
+    if (part.state === 'done') return 'yes'
+    found = 'maybe'
+  }
+  return found
 }
 
 /** Events of a `text/event-stream` body, however the network cuts it. */

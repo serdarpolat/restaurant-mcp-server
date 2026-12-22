@@ -341,3 +341,9 @@
   mask: conic-gradient(from -45deg at bottom, #0000, #000 1deg 89deg, #0000 90deg) 50% /
     calc(var(--tooth) * 2) 100%;
 }
+/* The yellow ring of the dark theme cannot be seen on mint. */
+.bill :focus-visible {
+  outline: 2px solid var(--mint-ink);
+  outline-offset: 2px;
+  box-shadow: none;
+}

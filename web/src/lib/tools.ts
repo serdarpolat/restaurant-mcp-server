@@ -25,8 +25,14 @@ export function toolLabel(name: string, running: boolean): string {
 
 /** The arguments worth showing next to the label. The user knows their own message. */
 export function toolDetail(args: Record<string, unknown>): string {
-  return Object.entries(args)
-    .filter(([key, value]) => key !== 'user_message' && ['string', 'number'].includes(typeof value))
-    .map(([, value]) => String(value).replaceAll('_', ' '))
-    .join(', ')
+  const shown: string[] = []
+  for (const [key, value] of Object.entries(args)) {
+    if (typeof value === 'string' && key !== 'user_message') shown.push(value.replaceAll('_', ' '))
+    if (typeof value !== 'number' || value === 0) continue
+    // A number says nothing without its name.
+    const [, name = key, unit] = /^(.*?)_(id|percent)$/.exec(key) ?? []
+    if (unit === 'id' && args[`${name}_name`]) continue
+    shown.push(`${name.replaceAll('_', ' ')} ${value}${unit === 'percent' ? '%' : ''}`)
+  }
+  return shown.join(', ')
 }
