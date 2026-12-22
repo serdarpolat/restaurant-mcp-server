@@ -6,6 +6,7 @@ from fastapi import APIRouter, Query
 from pos_api.deps import SessionDep
 from pos_api.routers.menu import check_category
 from pos_api.schemas import DailySummary, SalesReport, StaffPerformanceRow, TopItemRow, VoidRow
+from pos_api.services import recorded
 from pos_api.services import reports as service
 from pos_api.services.reports import SalesGroupBy, TopItemsSort
 from pos_api.timeutil import resolve_dates, today
@@ -57,4 +58,14 @@ def voids(session: SessionDep, date_from: DateFrom = None, date_to: DateTo = Non
 
 @router.get("/daily-summary", response_model=DailySummary)
 def daily_summary(session: SessionDep, day: date | None = None):
-    return service.daily_summary(session, day or today())
+    summary = service.daily_summary(session, day or today())
+    lost = {
+        "cancellations": ["orders_cancelled"],
+        "discounts": ["discounts"],
+        "payments": ["by_payment_method"],
+        "voids": ["voided_items", "voided_value"],
+    }
+    if gaps := recorded.texts(recorded.missing(session), lost):
+        blank = {field: None for name in gaps for field in lost[name]}
+        return summary.model_copy(update={**blank, "not_recorded": gaps})
+    return summary

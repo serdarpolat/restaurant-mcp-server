@@ -35,6 +35,7 @@ from pos_web.providers import (
 
 STATIC = Path(__file__).parent / "static"
 MAX_CONVERSATIONS = 50
+MAX_FILE = 64 * 1024 * 1024  # base64 characters: 48 MB, years of order lines
 
 # The model the evals measure this server with: the default when the model server has it.
 RECOMMENDED_MODEL = "magistral-small-2509"
@@ -49,6 +50,14 @@ class ChatRequest(BaseModel):
 
 class DataRequest(BaseModel):
     days: int = Field(ge=7, le=365)
+
+
+class ImportRequest(BaseModel):
+    """CSV files in base64; the POS API reads them."""
+
+    menu: str = Field(max_length=MAX_FILE)
+    orders: str = Field(max_length=MAX_FILE)
+    order_lines: str = Field(max_length=MAX_FILE)
 
 
 class AutoRefresh(BaseModel):
@@ -90,7 +99,7 @@ def create_app(
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=["localhost", "127.0.0.1"])
     conversations: OrderedDict[str, Conversation] = OrderedDict()
     approvals = app.state.approvals = Approvals()
-    new_data = anyio.Lock()  # held while demo data is being made
+    new_data = anyio.Lock()  # held while the data is being replaced
 
     @app.exception_handler(RequestValidationError)
     async def invalid(request: Request, exc: RequestValidationError) -> JSONResponse:
@@ -151,7 +160,7 @@ def create_app(
     async def chat(request: ChatRequest) -> StreamingResponse:
         if new_data.locked():
             # An order taken now would be gone a moment later.
-            raise HTTPException(409, "New demo data is being made. Ask again when it is ready.")
+            raise HTTPException(409, "The data is being replaced. Ask again when it is ready.")
         provider = find(request.provider_id)
         key = request.conversation_id
         if key is None:
@@ -202,12 +211,24 @@ def create_app(
     @app.post("/api/data/regenerate")
     async def regenerate_data(request: DataRequest) -> dict:
         """Delete everything and make new demo data. The page asks the user first."""
+        return await replace("/data/regenerate", request.model_dump())
+
+    @app.post("/api/data/import/check")
+    async def check_import(request: ImportRequest) -> dict:
+        return await _pos("POST", "/data/import?check=true", request.model_dump())
+
+    @app.post("/api/data/import")
+    async def import_data(request: ImportRequest) -> dict:
+        """Delete everything and use these files. The page asks the user first."""
+        return await replace("/data/import?check=false", request.model_dump())
+
+    async def replace(path: str, body: dict) -> dict:
         if any(c.busy for c in conversations.values()):
             raise HTTPException(409, "An answer is still being written. Wait for it, or stop it.")
         if new_data.locked():
-            raise HTTPException(409, "New demo data is already being made.")
+            raise HTTPException(409, "The data is already being replaced.")
         async with new_data:
-            return await _pos("POST", "/data/regenerate", request.model_dump())
+            return await _pos("POST", path, body)
 
     @app.put("/api/data/auto-refresh")
     async def auto_refresh(request: AutoRefresh) -> dict:

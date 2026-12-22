@@ -1,0 +1,4 @@
+order_id,opened_at,closed_at,channel,status,table,staff,customer,payment_method,source,discount,discount_reason,tip,guest_count,total
+1001,2026-12-01 12:15,2026-12-01 13:05,dine_in,paid,Table 4,Deniz,,credit_card,in_store,30,Regular guest,25,2,570
+1002,2026-12-01 19:40,2026-12-01 20:20,delivery,paid,,,C-118,cash,phone,,,,,240
+1003,2026-12-02 13:10,2026-12-02 13:15,pickup,cancelled,,Deniz,,,in_store,,,,,90

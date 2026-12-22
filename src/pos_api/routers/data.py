@@ -1,10 +1,10 @@
 from typing import Annotated
 
-from fastapi import APIRouter, Body
+from fastapi import APIRouter, Body, Query
 from pydantic import Field
 
 from pos_api.deps import SessionDep
-from pos_api.schemas import DataStatus
+from pos_api.schemas import DataStatus, ImportFiles, ImportReport
 from pos_api.services import demo_data
 
 router = APIRouter(prefix="/data", tags=["data"])
@@ -30,3 +30,14 @@ def set_auto_refresh(session: SessionDep, enabled: Annotated[bool, Body(embed=Tr
     """Whether old demo data is replaced when the project starts."""
     demo_data.set_auto_refresh(session, enabled)
     return demo_data.status(session)
+
+
+@router.post("/import", response_model=ImportReport)
+def import_data(
+    session: SessionDep,
+    files: ImportFiles,
+    check: Annotated[bool, Query(description="Only report what the files hold")] = True,
+):
+    """Replace ALL data with the restaurant's own menu and orders. Files with a problem are
+    reported and never saved."""
+    return demo_data.import_files(session.get_bind(), dict(files), check)

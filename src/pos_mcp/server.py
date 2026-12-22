@@ -533,6 +533,11 @@ async def _report(data: dict[str, Any], user_message: str | None) -> dict[str, A
     overlap get a note instead: the model may be looking at more on purpose.
     """
     asked, window = asked_period(user_message), _window_of(data)
+    if window and "data_covers" not in data:
+        # "November 1 to 30" was said of imported orders that start on November 20
+        info = await api.get("/analytics/period", date_from=window[0], date_to=window[1])
+        if "data_covers" in info:
+            data = {"data_covers": info["data_covers"], **data}
     if asked and window:
         info = await api.get("/analytics/period", period=asked)
         start, end = info["date_from"], info["date_to"]
@@ -879,6 +884,8 @@ async def get_daily_summary(
     """End-of-day (Z) report for one day: sales, discounts, channels, payment methods, voids."""
     (day,) = _dates(day)
     data = await api.get("/reports/daily-summary", day=day)
+    if not data["not_recorded"]:
+        del data["not_recorded"]
     return await _report(data, user_message)
 
 
@@ -908,7 +915,14 @@ async def get_sales_report(
     return await _report(data, user_message)
 
 
-async def _cancelled_orders(date_from: str | None, date_to: str | None) -> int:
+async def _not_recorded(*subjects: str) -> dict[str, Any]:
+    """Why a list is empty, if the restaurant's own data has nothing on the subject."""
+    lost = (await api.get("/data"))["not_recorded"]
+    found = {name: lost[name] for name in subjects if name in lost}
+    return {"not_recorded": found} if found else {}
+
+
+async def _cancelled_orders(date_from: str | None, date_to: str | None) -> int | None:
     """Whole orders that were cancelled in these days. "How many orders were cancelled last
     week?" was answered from the void report with its lines: "203 items cancelled across 67
     orders" for 13 cancelled orders."""
@@ -920,7 +934,7 @@ async def _cancelled_orders(date_from: str | None, date_to: str | None) -> int:
             "date_to": date_to,
         },
     )
-    return count["rows"][0]["n"]
+    return None if count.get("not_recorded") else count["rows"][0]["n"]
 
 
 @mcp.tool(annotations=READ)
@@ -985,6 +999,7 @@ async def get_staff_performance(
     return await _report(
         {
             "period": _period(date_from, date_to),
+            **({} if staff else await _not_recorded("staff")),
             "note": "Waiters and cashiers, by the orders they took. Who cooked is not recorded.",
             "staff": staff,
         },
@@ -1005,6 +1020,7 @@ async def get_void_report(
     voids = await api.get("/reports/voids", date_from=date_from, date_to=date_to)
     data = {
         "period": _period(date_from, date_to),
+        **({} if voids else await _not_recorded("voids", "cancellations")),
         "cancelled_orders": await _cancelled_orders(date_from, date_to),
         "note": "cancelled_orders is the number of whole orders that were cancelled. voids "
         "are single lines (of cancelled orders, and lines removed from other orders): do not "
@@ -1023,6 +1039,8 @@ async def get_inventory(
     """Ingredient stock (ingredient_id, name, quantity, reorder level, 7-day average usage,
     days of cover). For what the whole stock is worth use get_inventory_report."""
     rows = await api.get("/inventory/ingredients", below_reorder=low_stock_only, search=search)
+    if not rows and (lost := await _not_recorded("stock")):
+        return [lost]
     return _rename_id(rows, "ingredient_id")
 
 
@@ -1464,6 +1482,7 @@ async def list_reservations(
     )
     result: dict[str, Any] = {
         "period": _period(date_from, date_to),
+        **({} if rows else await _not_recorded("reservations")),
         "count": len(rows),
         "guests": sum(r["party_size"] for r in rows),
         "reservations": rows,

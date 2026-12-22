@@ -33,6 +33,7 @@ from pos_api.db.models import (
     Category,
     DiningTable,
     Expense,
+    ImportInfo,
     Ingredient,
     MenuItem,
     Order,
@@ -156,6 +157,15 @@ def window(
         "date_to": end.isoformat(),
         "days": (end - start).days + 1,
     }
+    if session.exec(select(ImportInfo)).first():
+        # Imported data often ends days or weeks ago: an empty "last 30 days" is no bad month.
+        opened = Order.opened_at
+        first, last = session.exec(select(func.min(opened), func.max(opened))).one()
+        if first and (start < to_local(first).date() or end > to_local(last).date()):
+            info["data_covers"] = (
+                f"{to_local(first).date()} to {to_local(last).date()}: there is no data for the "
+                "other days of this period. Tell the user which days the figures cover."
+            )
     return start, end, info
 
 
