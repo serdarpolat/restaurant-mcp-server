@@ -82,10 +82,14 @@ async def run_cases(
     workdir: Path,
     days: int = 30,
     repeat: int = 1,
+    world: Path | None = None,
 ) -> list[CaseResult]:
-    template = workdir / "world.db"
-    print(f"Building the eval restaurant ({days} days of history)...", file=sys.stderr)
-    build_world(template, spec.get("world", {}), days=days)
+    """`world` is a database build_world made earlier. Ids looked up in it are only valid in
+    it: a restaurant built a moment later can have one more order. Without it, one is built."""
+    template = world or workdir / "world.db"
+    if world is None:
+        print(f"Building the eval restaurant ({days} days of history)...", file=sys.stderr)
+        build_world(template, spec.get("world", {}), days=days)
 
     engine = sqlite_engine(template)
     results: list[CaseResult] = []
