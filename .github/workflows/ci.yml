@@ -23,10 +23,28 @@ jobs:
       - run: uv run ruff format --check .
       - run: uv run pytest -q
 
+  web:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci
+      - run: npm test
+      - run: npm run build
+
   docker:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
       - run: docker compose up -d --build --wait
       - run: curl --fail http://localhost:8000/reports/daily-summary
+      - run: curl --fail --silent http://localhost:8080/ | grep 'Restaurant chat'
+      - run: curl --fail http://localhost:8080/api/models
       - run: docker compose down

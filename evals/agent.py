@@ -2,7 +2,6 @@
 
 import asyncio
 import json
-import re
 import time
 from typing import Protocol
 
@@ -11,6 +10,9 @@ import httpx
 from evals.harness import ToolSession
 from evals.scoring import ToolCall, Trajectory
 from pos_mcp.server import INSTRUCTIONS
+from pos_web.llm import PROVIDERS, tool_specs, visible_text
+
+__all__ = ["PROVIDERS", "Agent", "AnthropicAgent", "OpenAICompatibleAgent", "system_prompt"]
 
 # What every run tells the model about the eval itself (not about the restaurant).
 EVAL_PROTOCOL = """You assist the restaurant staff.
@@ -108,25 +110,6 @@ class AnthropicAgent:
 # OpenAI-compatible chat completions: LM Studio, Ollama, Gemini, Groq, OpenRouter...
 # --------------------------------------------------------------------------- #
 
-PROVIDERS = {
-    # name: (base_url, env var holding the API key or None)
-    "lmstudio": ("http://localhost:1234/v1", None),
-    "ollama": ("http://localhost:11434/v1", None),
-    "gemini": ("https://generativelanguage.googleapis.com/v1beta/openai", "GEMINI_API_KEY"),
-    "groq": ("https://api.groq.com/openai/v1", "GROQ_API_KEY"),
-    "openrouter": ("https://openrouter.ai/api/v1", "OPENROUTER_API_KEY"),
-}
-
-_THINK = re.compile(r"<think>.*?</think>", re.DOTALL)
-
-
-def visible_text(text: str | None) -> str:
-    """Drop <think>...</think> blocks some local reasoning models put in the answer."""
-    text = _THINK.sub("", text or "")
-    if "</think>" in text:  # opening tag was in the prompt template
-        text = text.split("</think>", 1)[1]
-    return text.strip()
-
 
 class OpenAICompatibleAgent:
     """Plain tool-calling loop on any OpenAI-compatible /chat/completions endpoint."""
@@ -181,17 +164,7 @@ class OpenAICompatibleAgent:
     async def run(self, prompt: str, session: ToolSession) -> Trajectory:
         traj = Trajectory()
         started = time.perf_counter()
-        tools = [
-            {
-                "type": "function",
-                "function": {
-                    "name": t["name"],
-                    "description": t["description"],
-                    "parameters": t["input_schema"],
-                },
-            }
-            for t in session.tools
-        ]
+        tools = tool_specs(session.tools)
         messages: list[dict] = [
             {"role": "system", "content": self.system},
             {"role": "user", "content": prompt},

@@ -7,3 +7,5 @@ __pycache__
 tests
 evals
 docs
+**/node_modules
+src/pos_web/static

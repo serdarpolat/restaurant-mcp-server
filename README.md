@@ -153,8 +153,9 @@ docker compose up
 
 - POS API with interactive docs: http://localhost:8000/docs
 - MCP server over Streamable HTTP: http://localhost:8001/mcp
+- Web chat: http://localhost:8080 (see [The web chat](#the-web-chat))
 
-Both ports listen on your own computer only (`127.0.0.1`), since the demo has no
+The ports listen on your own computer only (`127.0.0.1`), since the demo has no
 authentication.
 
 ### Option 4: From source
@@ -171,6 +172,32 @@ uv run restaurant-pos-mcp     # MCP server over stdio
 Without uv: `python -m venv .venv`, activate it, then `pip install -e ".[dev]"` and run the
 same commands without `uv run`.
 
+## The web chat
+
+A chat page of its own, instead of Claude Desktop or LM Studio's window. It talks to a model
+in LM Studio and uses the same MCP server, so nothing leaves your computer.
+
+1. In LM Studio, load a tool-calling model (tested with `magistral-small-2509`) with a
+   context length of **32,768** and start the server (Developer tab).
+2. Build the page once (needs [Node.js](https://nodejs.org) 22 or newer) and start the chat:
+
+   ```bash
+   cd web
+   npm ci
+   npm run build
+   cd ..
+   uv run restaurant-pos-web     # http://localhost:8080
+   ```
+
+- Every tool call is listed in the answer; open it to see the arguments and the result.
+- Cancelling, voiding, payments and stock purchases show an Approve / Decline card. The
+  click goes to the MCP server as an elicitation answer: the model cannot approve for you.
+- Another OpenAI-compatible model server without a key: set `POS_WEB_LLM_URL`.
+- Chats are kept in memory only and are gone when the server stops.
+
+To work on the page, run `uv run restaurant-pos-web` and, in `web/`, `npm run dev`
+(http://localhost:5173, reloads as you edit).
+
 ## Architecture
 
 ```
@@ -182,6 +209,8 @@ Claude Desktop  ──MCP──▶  pos_mcp (MCP server)  ──HTTP──▶  p
 - `src/pos_api` — a mock restaurant POS REST API with realistic seed data.
 - `src/pos_mcp` — the MCP server. It holds no business logic and never touches the database;
   it only calls the API (over HTTP when `POS_API_URL` is set, in-process otherwise).
+- `src/pos_web` — the web chat's backend: the model loop, and an MCP client connected to
+  `pos_mcp` in the same process. `web/` is its page (Vue, Vite, Tailwind).
 
 ## The MCP server
 
@@ -646,6 +675,8 @@ check the order in the POS, not the chat.
 - [x] Evals for the analytics tools, and the old cases re-measured with all 32 tools
 - [ ] SQL questions: the model guesses column names instead of reading the data dictionary
 - [ ] More models in the comparison
+- [x] Web chat with a local model
+- [ ] Web chat: add model providers in the page, manage the demo data, load your own data
 - [ ] Authentication, then a read-only connection to a real POS
 - [x] Demo video
 
