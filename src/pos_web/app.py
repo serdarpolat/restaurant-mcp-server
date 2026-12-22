@@ -11,6 +11,7 @@ from collections.abc import AsyncIterator, Callable
 from pathlib import Path
 
 import anyio
+import httpx
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, StreamingResponse
@@ -18,6 +19,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
+from pos_mcp import api as pos
 from pos_web.agent import Approvals, Conversation, run_turn
 from pos_web.claude import ClaudeModel, list_claude_models
 from pos_web.llm import ChatModel, LLMError, list_models
@@ -43,6 +45,14 @@ class ChatRequest(BaseModel):
     provider_id: str
     model: str = Field(min_length=1)
     conversation_id: str | None = None
+
+
+class DataRequest(BaseModel):
+    days: int = Field(ge=7, le=365)
+
+
+class AutoRefresh(BaseModel):
+    enabled: bool
 
 
 class ApprovalAnswer(BaseModel):
@@ -80,6 +90,7 @@ def create_app(
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=["localhost", "127.0.0.1"])
     conversations: OrderedDict[str, Conversation] = OrderedDict()
     approvals = app.state.approvals = Approvals()
+    new_data = anyio.Lock()  # held while demo data is being made
 
     @app.exception_handler(RequestValidationError)
     async def invalid(request: Request, exc: RequestValidationError) -> JSONResponse:
@@ -138,6 +149,9 @@ def create_app(
 
     @app.post("/api/chat")
     async def chat(request: ChatRequest) -> StreamingResponse:
+        if new_data.locked():
+            # An order taken now would be gone a moment later.
+            raise HTTPException(409, "New demo data is being made. Ask again when it is ready.")
         provider = find(request.provider_id)
         key = request.conversation_id
         if key is None:
@@ -181,9 +195,43 @@ def create_app(
             raise HTTPException(404, "This approval is no longer waiting.")
         return {"ok": True}
 
+    @app.get("/api/data")
+    async def data_status() -> dict:
+        return await _pos("GET", "/data")
+
+    @app.post("/api/data/regenerate")
+    async def regenerate_data(request: DataRequest) -> dict:
+        """Delete everything and make new demo data. The page asks the user first."""
+        if any(c.busy for c in conversations.values()):
+            raise HTTPException(409, "An answer is still being written. Wait for it, or stop it.")
+        if new_data.locked():
+            raise HTTPException(409, "New demo data is already being made.")
+        async with new_data:
+            return await _pos("POST", "/data/regenerate", request.model_dump())
+
+    @app.put("/api/data/auto-refresh")
+    async def auto_refresh(request: AutoRefresh) -> dict:
+        return await _pos("PUT", "/data/auto-refresh", request.model_dump())
+
     if (static / "index.html").exists():
         app.mount("/", StaticFiles(directory=static, html=True))
     return app
+
+
+async def _pos(method: str, path: str, body: dict | None = None) -> dict:
+    """Call the POS API the MCP server uses, embedded or remote."""
+    try:
+        # A year of demo data takes about a minute, longer on a slow computer.
+        response = await pos.get_client().request(method, path, json=body, timeout=600)
+    except httpx.HTTPError as exc:
+        raise HTTPException(502, "The restaurant's POS API cannot be reached.") from exc
+    if response.is_error:
+        try:
+            detail = str(response.json()["detail"])
+        except (ValueError, KeyError, TypeError):
+            detail = f"The POS API answered {response.status_code}."
+        raise HTTPException(response.status_code, detail)
+    return response.json()
 
 
 def _sse(event: dict) -> str:

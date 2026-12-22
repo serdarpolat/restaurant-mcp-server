@@ -388,3 +388,18 @@ class AuditLog(SQLModel, table=True):
     action: str  # e.g. "create_order"
     payload: str  # JSON
     created_at: datetime = Field(index=True)
+
+
+# ---------- About the data itself ----------
+
+
+class DataInfo(SQLModel, table=True):
+    """One row about this database. Kept in it, because every way to start the project
+    (web chat, MCP server, API) may refresh the demo data and must respect the choice."""
+
+    __tablename__ = "data_info"
+
+    id: int | None = Field(default=None, primary_key=True)
+    days: int | None = None  # days of history the demo data was made with
+    created_at: datetime | None = None
+    auto_refresh: bool = True  # make new demo data on start when the newest order is old

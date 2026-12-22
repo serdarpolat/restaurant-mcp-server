@@ -337,3 +337,22 @@ class AuditLogRead(Schema):
     action: str
     payload: str
     created_at: datetime
+
+
+# ---------- Data ----------
+
+
+class TableCount(BaseModel):
+    name: str
+    rows: int
+
+
+class DataStatus(BaseModel):
+    tables: list[TableCount]
+    first_order: datetime | None
+    last_order: datetime | None
+    changes: int  # writes made through the API since the data was made
+    days: int | None  # None: made before this was recorded
+    created_at: datetime | None
+    auto_refresh: bool
+    auto_refresh_locked: bool  # turned off by POS_DEMO_REFRESH=0

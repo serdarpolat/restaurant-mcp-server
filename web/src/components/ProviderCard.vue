@@ -2,10 +2,10 @@
 import { Check, RotateCw } from '@lucide/vue'
 import { computed, onMounted, ref } from 'vue'
 import { Button } from '@/components/ui/button'
+import { messageOf } from '@/lib/api'
 import {
   activate,
   active,
-  messageOf,
   type ModelList,
   modelsOf,
   type Provider,

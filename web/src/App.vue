@@ -2,13 +2,17 @@
 import { Plus } from '@lucide/vue'
 import { onMounted, onUnmounted, ref } from 'vue'
 import ChatView from '@/components/ChatView.vue'
+import DataView from '@/components/DataView.vue'
 import ModelsView from '@/components/ModelsView.vue'
 import { Button } from '@/components/ui/button'
 import { active, activeProvider, start } from '@/lib/models'
 
 const chat = ref<InstanceType<typeof ChatView>>()
 const page = ref('')
-const readPage = () => (page.value = location.hash === '#models' ? 'models' : 'chat')
+function readPage() {
+  const name = location.hash.slice(1)
+  page.value = ['models', 'data'].includes(name) ? name : 'chat'
+}
 
 readPage()
 onMounted(() => {
@@ -27,6 +31,7 @@ onUnmounted(() => removeEventListener('hashchange', readPage))
           v-for="[name, label] in [
             ['chat', 'Chat'],
             ['models', 'Models'],
+            ['data', 'Data'],
           ]"
           :key="name"
           :href="`#${name}`"
@@ -53,8 +58,9 @@ onUnmounted(() => removeEventListener('hashchange', readPage))
         <Plus aria-hidden="true" /> New chat
       </Button>
     </header>
-    <!-- The chat stays alive: an answer goes on while the user looks at the models. -->
+    <!-- The chat stays alive: an answer goes on while the user is on another page. -->
     <ChatView v-show="page === 'chat'" ref="chat" />
     <ModelsView v-if="page === 'models'" />
+    <DataView v-else-if="page === 'data'" />
   </div>
 </template>
