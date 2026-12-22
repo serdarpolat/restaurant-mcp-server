@@ -242,6 +242,14 @@ three CSV files with these column names in the first row
 To work on the page, run `uv run --extra web restaurant-pos-web` and, in `web/`, `npm run dev`
 (http://localhost:5173, reloads as you edit).
 
+### Which database is used
+
+Without settings, the web chat and the MCP server use `~/.restaurant-mcp-server/restaurant.db`, and
+`restaurant-pos-api` uses `restaurant.db` in the folder it is started in: two demo databases with
+different figures. To use one for all, copy `.env.example` to `.env` in the project folder. Its
+`DATABASE_URL` then applies to every program started from source, and a relative path starts at the
+`.env` file. Or set `POS_API_URL` there: the web chat and the MCP server then ask that running API.
+
 ## Architecture
 
 ```

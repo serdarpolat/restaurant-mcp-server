@@ -4,11 +4,12 @@ import os
 from collections.abc import Iterator
 from zoneinfo import ZoneInfo
 
-from dotenv import load_dotenv
 from sqlalchemy.engine import Engine
 from sqlmodel import Session, SQLModel, create_engine
 
-load_dotenv()
+from pos_api.env import load_env
+
+load_env()
 
 DATABASE_URL = os.getenv("DATABASE_URL", "sqlite:///./restaurant.db")
 RESTAURANT_TZ = ZoneInfo(os.getenv("RESTAURANT_TZ", "Europe/Istanbul"))
