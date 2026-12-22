@@ -3,8 +3,15 @@
 export type Row = Record<string, unknown>
 export type Section = { title: string; facts: [string, unknown][]; columns: string[]; rows: Row[] }
 
-const isRow = (value: unknown): value is Row =>
+export const isRow = (value: unknown): value is Row =>
   typeof value === 'object' && value !== null && !Array.isArray(value)
+
+/** A number, also as the server writes it: "1,694,525.25". */
+export function toNumber(value: unknown): number | null {
+  if (typeof value === 'number') return Number.isFinite(value) ? value : null
+  if (typeof value !== 'string' || !/^-?(\d+|\d{1,3}(,\d{3})+)(\.\d+)?$/.test(value)) return null
+  return Number(value.replaceAll(',', ''))
+}
 
 export function humanize(key: string): string {
   const text = key.replaceAll('_', ' ').replace(/ pct$/, ' %')

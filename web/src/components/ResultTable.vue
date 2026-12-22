@@ -1,12 +1,12 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import { humanize, parseResult, show } from '@/lib/results'
+import { humanize, parseResult, show, toNumber } from '@/lib/results'
 
 const props = defineProps<{ result: string }>()
 const MAX_ROWS = 50
 const sections = computed(() => parseResult(props.result))
-const isNumber = (value: unknown) =>
-  typeof value === 'number' || (typeof value === 'string' && /^-?\d+(\.\d+)?$/.test(value))
+const isFigure = (rows: Record<string, unknown>[], column: string) =>
+  rows.every((row) => row[column] == null || toNumber(row[column]) !== null)
 </script>
 
 <template>
@@ -27,7 +27,8 @@ const isNumber = (value: unknown) =>
               <th
                 v-for="column in section.columns"
                 :key="column"
-                class="py-1 pr-5 text-left align-bottom font-medium text-muted-foreground"
+                class="py-1.5 pr-6 align-bottom font-medium text-muted-foreground"
+                :class="isFigure(section.rows, column) ? 'text-right' : 'text-left'"
               >
                 {{ humanize(column) }}
               </th>
@@ -38,8 +39,8 @@ const isNumber = (value: unknown) =>
               <td
                 v-for="column in section.columns"
                 :key="column"
-                class="max-w-80 py-1 pr-5 align-top"
-                :class="isNumber(row[column]) && 'whitespace-nowrap'"
+                class="max-w-80 py-1.5 pr-6 align-top"
+                :class="isFigure(section.rows, column) && 'text-right whitespace-nowrap'"
               >
                 {{ show(row[column]) }}
               </td>

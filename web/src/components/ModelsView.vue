@@ -17,11 +17,11 @@ async function add(preset: Preset) {
 </script>
 
 <template>
-  <main class="flex-1 overflow-y-auto [scrollbar-gutter:stable]">
-    <div class="mx-auto max-w-3xl space-y-10 px-4 py-8 sm:px-6 sm:py-12">
-      <div>
-        <h1 class="text-3xl font-bold tracking-tight">Models</h1>
-        <p class="mt-2 max-w-prose text-muted-foreground">
+  <main class="min-h-0 min-w-0 flex-1 overflow-y-auto [scrollbar-gutter:stable]">
+    <div class="mx-auto max-w-5xl px-3.5 pt-8 pb-16 sm:pt-12">
+      <div class="px-1 pb-8">
+        <h1 class="text-5xl font-bold tracking-[-0.04em]">Models</h1>
+        <p class="mt-2 max-w-prose text-lg text-muted-foreground">
           Pick the model that answers in the chat. It must support tool calling, and local models
           need a context length of 32,768.
         </p>
@@ -29,15 +29,15 @@ async function add(preset: Preset) {
 
       <ProviderCard v-for="provider in providers" :key="provider.id" :provider="provider" />
 
-      <section>
+      <section class="setting">
         <h2 class="text-lg font-bold">Add a provider</h2>
-        <div class="mt-3 flex flex-wrap gap-2">
+        <div class="flex flex-wrap gap-2">
           <Button
             v-for="preset in presets"
             :key="preset.name"
             variant="outline"
             :aria-pressed="adding?.name === preset.name"
-            class="aria-pressed:border-primary"
+            class="aria-pressed:border-mark aria-pressed:bg-muted"
             @click="add(preset)"
           >
             {{ preset.name }}
@@ -45,7 +45,7 @@ async function add(preset: Preset) {
           <Button
             variant="outline"
             :aria-pressed="adding?.name === ''"
-            class="aria-pressed:border-primary"
+            class="aria-pressed:border-mark aria-pressed:bg-muted"
             @click="add(OTHER)"
           >
             Other

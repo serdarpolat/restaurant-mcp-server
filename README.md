@@ -204,7 +204,15 @@ server. With a model in LM Studio, the default, nothing leaves your computer.
 - **Data page:** see what the database holds, replace it with new demo data (30 days to a
   year), and choose whether old demo data is replaced on start. Replacing deletes everything,
   including orders you made in the chat; the page asks first.
-- Chats are kept in memory only and are gone when the server stops.
+- **Figures beside the chat:** revenue, best sellers, busiest day and orders of last week, read
+  from the POS reports without the model. If your own data ends earlier, its last week is shown.
+  On small screens a button opens them.
+- **Theme:** dark; switch to light at the bottom left. The browser remembers it.
+- **Charts:** rankings, days, hours and weekdays are also drawn below the answer. A chart uses the
+  figures the tool returned, not the model's words; if it is unclear what to draw, there is none.
+- **Earlier chats** are listed on the left. They are stored unencrypted in your browser (the last
+  100), with the questions, answers and tool results; delete one or all of them there. The server
+  remembers a chat only while it runs: after a restart, older chats can be read but not continued.
 
 ### Your own data
 

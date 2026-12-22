@@ -1,136 +1,149 @@
 <script setup lang="ts">
-import { ArrowUp, RotateCw, Square } from '@lucide/vue'
+import { ArrowDown, RotateCw } from '@lucide/vue'
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import ChatTurn from '@/components/ChatTurn.vue'
-import QuestionBoard from '@/components/QuestionBoard.vue'
+import ComposerBox from '@/components/ComposerBox.vue'
+import StarterQuestions from '@/components/StarterQuestions.vue'
 import { Button } from '@/components/ui/button'
-import { applyEvent, endTurn, errorOf, newTurn, readEvents, type Turn } from '@/lib/chat'
+import { ask as send, chatOf, create, drafts, isRunning, stop } from '@/lib/chats'
+import { localDate, status } from '@/lib/data'
 import { active, problem, start } from '@/lib/models'
 
-const turns = ref<Turn[]>([])
-const draft = ref('')
-const conversationId = ref<string | null>(null)
-const input = ref<HTMLTextAreaElement>()
+const props = defineProps<{ chatId: string | null }>()
+const chat = computed(() => chatOf(props.chatId))
+const key = props.chatId ?? ''
+const draft = computed({ get: () => drafts[key] ?? '', set: (text) => (drafts[key] = text) })
+const input = ref<InstanceType<typeof ComposerBox>>()
 const scroller = ref<HTMLElement>()
-let request: AbortController | null = null
 
-const running = computed(() => turns.value.at(-1)?.running ?? false)
+const running = computed(() => isRunning(chat.value))
 const canAsk = computed(() => !running.value && active.value !== null)
 
 async function ask(question: string) {
   const message = question.trim()
   if (!message || !canAsk.value) return
-  turns.value.push(newTurn(message))
-  const turn = turns.value.at(-1)!
+  if (question === draft.value) draft.value = '' // not when it came from a button
+  follow.value = true
+  const open = chat.value && !chat.value.closed ? chat.value : null
+  const target = open ?? create(message)
+  const asked = send(target, message)
+  if (!open) location.hash = `#chat/${target.id}`
+  if (!(await asked)) drafts[target.id] = message
+}
+
+defineExpose({ ask, canAsk })
+
+const orders = computed(
+  () => status.value?.tables.find((table) => table.name === 'Orders')?.rows ?? 0,
+)
+
+/** The chat can only be read: the question goes to a new one. */
+function moveOn() {
+  drafts[''] = draft.value
   draft.value = ''
-  follow = true
-  const abort = (request = new AbortController())
-  try {
-    const response = await fetch('/api/chat', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ message, ...active.value, conversation_id: conversationId.value }),
-      signal: abort.signal,
-    })
-    if (!response.ok || !response.body) throw new Error(await errorOf(response))
-    for await (const event of readEvents(response.body)) {
-      if (abort.signal.aborted) break
-      if (event.type === 'start') conversationId.value = event.conversation_id
-      else applyEvent(turn, event)
-    }
-    if (turn.running) turn.error = 'The connection to the chat server was lost.'
-  } catch (error) {
-    if (abort.signal.aborted) turn.error = 'You stopped this answer.'
-    else turn.error = error instanceof Error ? error.message : String(error)
-  } finally {
-    endTurn(turn)
-  }
-}
-
-function newChat() {
-  request?.abort()
-  turns.value = []
-  conversationId.value = null
-  void nextTick(() => input.value?.focus())
-}
-
-function onKey(event: KeyboardEvent) {
-  if (event.key !== 'Enter' || event.shiftKey || event.isComposing) return
-  event.preventDefault()
-  void ask(draft.value)
+  location.hash = '#chat'
 }
 
 // Follow the answer as it grows, unless the user scrolled up to read.
-let follow = true
+const follow = ref(true)
 function onScroll() {
   const el = scroller.value!
-  follow = el.scrollHeight - el.scrollTop - el.clientHeight < 80
+  follow.value = el.scrollHeight - el.scrollTop - el.clientHeight < 80
+}
+function toEnd() {
+  scroller.value?.scrollTo({ top: scroller.value.scrollHeight })
 }
 watch(
-  turns,
+  () => chat.value?.turns,
   async () => {
-    if (!follow) return
+    if (!follow.value) return
     await nextTick()
-    scroller.value?.scrollTo({ top: scroller.value.scrollHeight })
+    toEnd()
   },
   { deep: true },
 )
 
-onMounted(() => input.value?.focus())
-
-defineExpose({ newChat, started: computed(() => turns.value.length > 0) })
+onMounted(() => {
+  if (chat.value) toEnd()
+  // On a phone the keyboard would cover the page before anything was read.
+  if (matchMedia('(pointer: fine)').matches) input.value?.focus()
+})
 </script>
 
 <template>
-  <div class="flex min-h-0 flex-1 flex-col">
-    <main ref="scroller" class="flex-1 overflow-y-auto [scrollbar-gutter:stable]" @scroll="onScroll">
-      <div class="mx-auto max-w-3xl px-4 py-8 sm:px-6 sm:py-12">
-        <div v-if="problem" class="mb-10 rounded-md border border-destructive p-4" role="alert">
-          <p class="font-semibold">No model to talk to</p>
-          <p class="mt-1">{{ problem }}</p>
-          <p class="mt-1 text-muted-foreground">
-            In LM Studio, load a model with a context length of 32,768 and start the server, or add
-            another provider.
-          </p>
-          <div class="mt-3 flex flex-wrap gap-2">
-            <Button size="sm" as="a" href="#models">Open models</Button>
-            <Button variant="outline" size="sm" @click="start">
-              <RotateCw aria-hidden="true" /> Check again
-            </Button>
-          </div>
-        </div>
-        <QuestionBoard v-if="!turns.length" :disabled="!canAsk" @ask="ask" />
-        <div v-else class="space-y-10">
-          <ChatTurn v-for="(turn, index) in turns" :key="index" :turn="turn" />
+  <main ref="scroller" class="stage min-h-0 min-w-0 overflow-y-auto" @scroll.passive="onScroll">
+    <div class="mx-auto flex min-h-full max-w-5xl flex-col px-4 pt-6 sm:px-8 sm:pt-9">
+      <div v-if="problem" class="mb-8 rounded-2xl border border-destructive p-5" role="alert">
+        <p class="font-semibold">No model to talk to</p>
+        <p class="mt-1 break-words">{{ problem }}</p>
+        <p class="mt-1 text-muted-foreground">
+          In LM Studio, load a model with a context length of 32,768 and start the server, or add
+          another provider.
+        </p>
+        <div class="mt-4 flex flex-wrap gap-2">
+          <Button as="a" href="#models">Open models</Button>
+          <Button variant="outline" @click="start">
+            <RotateCw aria-hidden="true" /> Check again
+          </Button>
         </div>
       </div>
-    </main>
-
-    <form class="overflow-y-auto border-t bg-muted [scrollbar-gutter:stable]" @submit.prevent="ask(draft)">
-      <div class="mx-auto flex max-w-3xl items-end gap-2 px-4 py-3 sm:px-6">
-        <textarea
+      <h1
+        v-if="!chat"
+        class="mb-10 max-w-[13ch] flex-1 text-[clamp(2.5rem,1.5rem+3.2vw,5rem)] leading-[0.98] font-bold tracking-[-0.04em]"
+      >
+        What do you want to know?
+      </h1>
+      <div v-else class="flex-1 space-y-16 pb-14">
+        <h1 class="sr-only">{{ chat.title }}</h1>
+        <ChatTurn
+          v-for="(turn, index) in chat.turns"
+          :key="index"
+          :turn="turn"
+          :can-repeat="canAsk && !chat.closed && index === chat.turns.length - 1"
+          @repeat="ask(turn.question)"
+        />
+      </div>
+      <StarterQuestions v-if="!chat" class="mb-3" :disabled="!canAsk" @ask="ask" />
+      <div class="dock">
+        <Button
+          v-if="chat && !follow"
+          variant="outline"
+          class="absolute -top-12 left-1/2 size-11 -translate-x-1/2 rounded-full bg-background"
+          aria-label="Go to the end"
+          @click="toEnd"
+        >
+          <ArrowDown aria-hidden="true" />
+        </Button>
+        <div v-if="chat?.closed" class="rounded-2xl bg-muted p-5" role="status">
+          <p class="font-semibold">This chat can be read, not continued</p>
+          <p class="mt-1 text-muted-foreground">
+            The chat server has started again since and no longer remembers it.
+          </p>
+          <Button class="mt-3" @click="moveOn">
+            {{ draft ? 'Ask this in a new chat' : 'Start a new chat' }}
+          </Button>
+        </div>
+        <ComposerBox
+          v-else
           ref="input"
           v-model="draft"
-          rows="1"
-          maxlength="8000"
-          aria-label="Your question"
-          placeholder="Ask about the restaurant"
-          class="field-sizing-content max-h-48 min-h-11 flex-1 resize-none rounded-md border border-input bg-background px-3.5 py-2.5 placeholder:text-muted-foreground"
-          @keydown="onKey"
+          :running="running"
+          :can-ask="canAsk"
+          @ask="ask(draft)"
+          @stop="stop(key)"
         />
-        <Button v-if="running" type="button" class="size-11" aria-label="Stop" @click="request?.abort()">
-          <Square aria-hidden="true" />
-        </Button>
-        <Button
-          v-else
-          type="submit"
-          class="size-11"
-          aria-label="Send"
-          :disabled="!canAsk || !draft.trim()"
+        <p
+          v-if="!chat && status?.first_order && status.last_order"
+          class="mt-2.5 text-sm text-muted-foreground"
         >
-          <ArrowUp aria-hidden="true" />
-        </Button>
+          Answers come from {{ status.own_data ? 'your own data' : 'the demo restaurant' }}:
+          {{ orders.toLocaleString('en-US') }} orders, {{ localDate(status.first_order) }} to
+          {{ localDate(status.last_order) }}.
+          <a href="#data" class="text-foreground underline underline-offset-4">{{
+            status.own_data ? 'See the data' : 'Use your own'
+          }}</a>
+        </p>
       </div>
-    </form>
-  </div>
+    </div>
+  </main>
 </template>

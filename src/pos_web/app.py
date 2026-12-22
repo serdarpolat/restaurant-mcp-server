@@ -9,6 +9,7 @@ import secrets
 from collections import OrderedDict
 from collections.abc import AsyncIterator, Callable
 from pathlib import Path
+from typing import Any
 
 import anyio
 import httpx
@@ -23,6 +24,7 @@ from pos_mcp import api as pos
 from pos_web.agent import Approvals, Conversation, run_turn
 from pos_web.claude import ClaudeModel, list_claude_models
 from pos_web.llm import ChatModel, LLMError, list_models
+from pos_web.overview import last_week
 from pos_web.providers import (
     PRESETS,
     Active,
@@ -208,6 +210,10 @@ def create_app(
     async def data_status() -> dict:
         return await _pos("GET", "/data")
 
+    @app.get("/api/overview")
+    async def overview() -> dict:
+        return await last_week(lambda path: _pos("GET", path))
+
     @app.post("/api/data/regenerate")
     async def regenerate_data(request: DataRequest) -> dict:
         """Delete everything and make new demo data. The page asks the user first."""
@@ -239,7 +245,7 @@ def create_app(
     return app
 
 
-async def _pos(method: str, path: str, body: dict | None = None) -> dict:
+async def _pos(method: str, path: str, body: dict | None = None) -> Any:
     """Call the POS API the MCP server uses, embedded or remote."""
     try:
         # A year of demo data takes about a minute, longer on a slow computer.

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { LoaderCircle } from '@lucide/vue'
+import { FileCheck, LoaderCircle, Upload } from '@lucide/vue'
 import { computed, reactive, ref } from 'vue'
 import { Button } from '@/components/ui/button'
 import { messageOf } from '@/lib/api'
@@ -19,6 +19,7 @@ const report = ref<ImportReport | null>(null)
 const busy = ref<'' | 'check' | 'import'>('')
 const error = ref('')
 const done = ref(false)
+const over = ref<FileKind | null>(null) // a file is dragged above this row
 
 const number = new Intl.NumberFormat('en-US', { maximumFractionDigits: 2 })
 const ready = computed(() => FILES.every((file) => chosen[file.kind]))
@@ -51,11 +52,11 @@ async function run(what: 'check' | 'import') {
 </script>
 
 <template>
-  <section>
-    <h2 class="border-b-2 border-primary pb-1 text-lg font-bold text-primary">
+  <section class="setting">
+    <h2 class="text-lg font-bold">
       Use your own data
     </h2>
-    <p class="mt-4 max-w-prose">
+    <p class="max-w-prose">
       Export your menu and orders from your POS as three CSV files. Your own files need the column
       names of the examples.
     </p>
@@ -64,24 +65,46 @@ async function run(what: 'check' | 'import') {
       model you chose, so write a customer number instead of a name if you use a cloud provider.
     </p>
 
-    <div class="mt-4 space-y-4">
-      <div v-for="file in FILES" :key="file.kind">
+    <div class="mt-5 divide-y rounded-2xl border">
+      <div
+        v-for="file in FILES"
+        :key="file.kind"
+        class="relative grid gap-x-4 gap-y-3 p-4 has-focus-visible:outline-2 sm:grid-cols-[1fr_auto] sm:items-center"
+        :class="[over === file.kind && 'bg-accent', (busy || making) && 'opacity-60']"
+        @dragenter="over = file.kind"
+        @dragleave="over = null"
+        @drop="over = null"
+      >
+        <div class="min-w-0">
         <label :for="`file-${file.kind}`" class="font-semibold">{{ file.label }}</label>
         <p class="text-sm text-muted-foreground">
           {{ file.hint }}
           <a
             :href="`/examples/${file.kind}.csv`"
             :download="`${file.kind}.csv`"
-            class="underline underline-offset-2"
+            class="relative z-10 underline underline-offset-4 hover:text-foreground"
             >Download an example</a
           >
+        </p>
+        </div>
+        <p
+          class="flex min-w-0 items-center gap-2 text-sm sm:max-w-56"
+          :class="chosen[file.kind] ? 'font-medium' : 'text-muted-foreground'"
+        >
+          <component
+            :is="chosen[file.kind] ? FileCheck : Upload"
+            class="size-4 shrink-0"
+            :class="chosen[file.kind] && 'text-mark'"
+            aria-hidden="true"
+          />
+          <span class="truncate">{{ chosen[file.kind]?.name ?? 'Choose or drop a file' }}</span>
         </p>
         <input
           :id="`file-${file.kind}`"
           type="file"
           accept=".csv,.txt,text/csv"
           :disabled="!!busy || making"
-          class="mt-1 block w-full text-sm file:mr-3 file:rounded-md file:border file:border-solid file:border-input file:bg-transparent file:px-3 file:py-1.5 file:text-foreground"
+          class="absolute inset-0 cursor-pointer opacity-0 disabled:cursor-default"
           @change="choose(file.kind, $event)"
         />
       </div>
@@ -98,14 +121,14 @@ async function run(what: 'check' | 'import') {
     </Button>
 
     <div aria-live="polite">
-      <p v-if="error" class="mt-4 rounded-md border border-destructive p-4 break-words">
+      <p v-if="error" class="mt-4 rounded-2xl border border-destructive p-4 break-words">
         {{ error }}
       </p>
-      <p v-if="done" class="mt-4 rounded-md bg-muted p-5 font-semibold">
+      <p v-if="done" class="mt-4 rounded-2xl bg-muted p-5 font-semibold">
         Your data is in use. The chat answers from it now.
       </p>
 
-      <div v-else-if="report && !report.ok" class="mt-4 rounded-md border border-destructive p-5">
+      <div v-else-if="report && !report.ok" class="mt-4 rounded-2xl border border-destructive p-5">
         <p class="font-semibold">
           {{ number.format(report.problem_count) }}
           {{ report.problem_count === 1 ? 'problem' : 'problems' }} to fix. Nothing was changed.
@@ -126,7 +149,7 @@ async function run(what: 'check' | 'import') {
         </p>
       </div>
 
-      <div v-else-if="report" class="mt-4 rounded-md bg-muted p-5">
+      <div v-else-if="report" class="mt-4 rounded-2xl bg-muted p-5">
         <p class="font-semibold">Compare this with your POS</p>
         <p class="mt-1">
           {{ number.format(report.orders) }} orders with

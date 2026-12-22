@@ -3,8 +3,15 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <meta name="color-scheme" content="light dark" />
+    <meta name="color-scheme" content="dark light" />
     <link rel="icon" href="/icon.svg" type="image/svg+xml" />
+    <script>
+      // Dark unless the user chose light (src/lib/theme.ts). Before the first paint.
+      try {
+        if (localStorage.getItem('restaurant-theme') === 'light')
+          document.documentElement.dataset.theme = 'light'
+      } catch {}
+    </script>
     <title>Restaurant chat</title>
   </head>
   <body>

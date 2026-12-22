@@ -56,11 +56,11 @@ async function run(what: 'test' | 'save') {
 }
 
 const field =
-  'mt-1 w-full rounded-md border border-input bg-background px-3 py-2 placeholder:text-muted-foreground'
+  'mt-1 w-full rounded-xl border border-input bg-background px-3 py-2 placeholder:text-muted-foreground'
 </script>
 
 <template>
-  <form class="space-y-4 rounded-md bg-muted p-5" @submit.prevent="run('save')">
+  <form class="space-y-4 rounded-2xl bg-muted p-5" @submit.prevent="run('save')">
     <div>
       <label :for="`${uid}-name`" class="font-medium">Name</label>
       <input :id="`${uid}-name`" v-model="name" :class="field" required maxlength="60" />
