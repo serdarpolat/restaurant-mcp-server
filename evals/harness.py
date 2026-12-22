@@ -1,6 +1,5 @@
 """Connects an agent to the real MCP server, backed by a throwaway copy of the eval database."""
 
-import json
 import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -19,6 +18,7 @@ from pos_api.db.database import get_session
 from pos_api.main import app
 from pos_mcp import api
 from pos_mcp.server import mcp
+from pos_web.llm import tool_result_text
 
 logging.getLogger("httpx").setLevel(logging.WARNING)
 
@@ -38,14 +38,9 @@ class ToolSession:
         except Exception as exc:  # noqa: BLE001 - protocol/validation errors become a failed call
             call = ToolCall(name, args, is_error=True, result=f"{type(exc).__name__}: {exc}")
         else:
-            payload = result.structured_content
-            if payload is not None and not result.is_error:
-                if set(payload) == {"result"}:
-                    payload = payload["result"]
-                text = json.dumps(payload, ensure_ascii=False, default=str)
-            else:
-                text = "\n".join(getattr(c, "text", "") for c in result.content)
-            call = ToolCall(name, args, is_error=bool(result.is_error), result=text)
+            call = ToolCall(
+                name, args, is_error=bool(result.is_error), result=tool_result_text(result)
+            )
         self.calls.append(call)
         return call
 

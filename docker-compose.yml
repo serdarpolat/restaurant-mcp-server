@@ -1,6 +1,7 @@
 # docker compose up
 #   POS API + interactive docs : http://localhost:8000/docs
 #   MCP server (Streamable HTTP): http://localhost:8001/mcp
+#   Web chat                    : http://localhost:8080 (needs LM Studio on this computer)
 # Ports are bound to 127.0.0.1 only: the demo API has no authentication, so it must not be
 # reachable from other machines on your network.
 services:
@@ -24,6 +25,27 @@ services:
       POS_API_URL: http://api:8000
     ports:
       - "127.0.0.1:8001:8001"
+    depends_on:
+      api:
+        condition: service_healthy
+
+  web:
+    build: .
+    command: ["restaurant-pos-web", "--host", "0.0.0.0", "--port", "8080"]
+    environment:
+      POS_API_URL: http://api:8000
+      # LM Studio on the host. On Linux it must listen on the network, not only on 127.0.0.1.
+      POS_WEB_LLM_URL: ${POS_WEB_LLM_URL:-http://host.docker.internal:1234/v1}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    ports:
+      - "127.0.0.1:8080:8080"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/')"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+      start_period: 30s
     depends_on:
       api:
         condition: service_healthy

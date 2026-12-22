@@ -1,0 +1,99 @@
+@import 'tailwindcss';
+@import '@fontsource-variable/schibsted-grotesk';
+@plugin '@tailwindcss/typography';
+
+/* Sumac for what the user can do, pistachio for what the user said, green-black ink. */
+:root {
+  color-scheme: light dark;
+  --background: light-dark(#ffffff, #18211d);
+  --foreground: light-dark(#1e2a26, #e8eee9);
+  --muted: light-dark(#eff3ee, #222d28);
+  --muted-foreground: light-dark(#5a6a63, #9cada4);
+  --card: light-dark(#ffffff, #222d28);
+  --card-foreground: var(--foreground);
+  --popover: light-dark(#ffffff, #222d28);
+  --popover-foreground: var(--foreground);
+  --primary: light-dark(#8e1f43, #e58aa5);
+  --primary-foreground: light-dark(#ffffff, #2b0a15);
+  --secondary: light-dark(#dfe9cd, #35452c);
+  --secondary-foreground: light-dark(#26331a, #e6f0d6);
+  --accent: light-dark(#e6ede2, #2c3933);
+  --accent-foreground: var(--foreground);
+  --destructive: light-dark(#a83a12, #f0a07c);
+  --border: light-dark(#d5ded6, #37463f);
+  --input: light-dark(#b9c6bc, #4a5c53);
+  --ring: var(--primary);
+}
+
+@theme inline {
+  --font-sans: 'Schibsted Grotesk Variable', system-ui, sans-serif;
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+}
+
+@layer base {
+  * {
+    border-color: var(--border);
+  }
+  body {
+    background: var(--background);
+    color: var(--foreground);
+    font-family: var(--font-sans);
+  }
+  :focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 2px;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    * {
+      animation: none !important;
+      transition: none !important;
+    }
+  }
+}
+
+/* Answers: Tailwind's prose in our colors. Wide tables scroll inside the answer. */
+.answer {
+  --tw-prose-body: var(--foreground);
+  --tw-prose-headings: var(--foreground);
+  --tw-prose-bold: var(--foreground);
+  --tw-prose-bullets: var(--muted-foreground);
+  --tw-prose-counters: var(--muted-foreground);
+  --tw-prose-links: var(--primary);
+  --tw-prose-code: var(--foreground);
+  --tw-prose-pre-code: var(--foreground);
+  --tw-prose-pre-bg: var(--muted);
+  --tw-prose-hr: var(--border);
+  --tw-prose-quotes: var(--foreground);
+  --tw-prose-quote-borders: var(--border);
+  --tw-prose-th-borders: var(--input);
+  --tw-prose-td-borders: var(--border);
+}
+.answer table {
+  display: block;
+  overflow-x: auto;
+}
+
+/* The bill: torn off at the bottom. */
+.bill {
+  --tooth: 7px;
+  padding-bottom: calc(var(--tooth) * 3);
+  mask: conic-gradient(from -45deg at bottom, #0000, #000 1deg 89deg, #0000 90deg) 50% /
+    calc(var(--tooth) * 2) 100%;
+}
