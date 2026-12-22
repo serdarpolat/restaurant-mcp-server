@@ -174,8 +174,8 @@ same commands without `uv run`.
 
 ## The web chat
 
-A chat page of its own, instead of Claude Desktop or LM Studio's window. It talks to a model
-in LM Studio and uses the same MCP server, so nothing leaves your computer.
+A chat page of its own, instead of Claude Desktop or LM Studio's window. It uses the same MCP
+server. With a model in LM Studio, the default, nothing leaves your computer.
 
 1. In LM Studio, load a tool-calling model (tested with `magistral-small-2509`) with a
    context length of **32,768** and start the server (Developer tab).
@@ -186,16 +186,21 @@ in LM Studio and uses the same MCP server, so nothing leaves your computer.
    npm ci
    npm run build
    cd ..
-   uv run restaurant-pos-web     # http://localhost:8080
+   uv run --extra web restaurant-pos-web     # http://localhost:8080
    ```
 
 - Every tool call is listed in the answer; open it to see the arguments and the result.
 - Cancelling, voiding, payments and stock purchases show an Approve / Decline card. The
   click goes to the MCP server as an elicitation answer: the model cannot approve for you.
-- Another OpenAI-compatible model server without a key: set `POS_WEB_LLM_URL`.
+- **Other models:** on the Models page, add Anthropic, OpenAI, Google Gemini, Groq, OpenRouter,
+  Ollama or any OpenAI-compatible server, test the connection and pick a model. Your questions
+  and the restaurant data needed to answer them are then sent to that provider.
+- API keys are stored unencrypted in `~/.restaurant-mcp-server/providers.json`. They are never
+  sent back to the page, and a saved key is dropped when you change the provider's address.
+- `POS_WEB_LLM_URL` sets the address of the first provider, before you have changed any.
 - Chats are kept in memory only and are gone when the server stops.
 
-To work on the page, run `uv run restaurant-pos-web` and, in `web/`, `npm run dev`
+To work on the page, run `uv run --extra web restaurant-pos-web` and, in `web/`, `npm run dev`
 (http://localhost:5173, reloads as you edit).
 
 ## Architecture
@@ -676,7 +681,8 @@ check the order in the POS, not the chat.
 - [ ] SQL questions: the model guesses column names instead of reading the data dictionary
 - [ ] More models in the comparison
 - [x] Web chat with a local model
-- [ ] Web chat: add model providers in the page, manage the demo data, load your own data
+- [x] Web chat: add model providers in the page
+- [ ] Web chat: manage the demo data, load your own data
 - [ ] Authentication, then a read-only connection to a real POS
 - [x] Demo video
 

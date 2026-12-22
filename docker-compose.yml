@@ -35,11 +35,14 @@ services:
     environment:
       POS_API_URL: http://api:8000
       # LM Studio on the host. On Linux it must listen on the network, not only on 127.0.0.1.
+      POS_MCP_STATE_DIR: /data/web
       POS_WEB_LLM_URL: ${POS_WEB_LLM_URL:-http://host.docker.internal:1234/v1}
     extra_hosts:
       - "host.docker.internal:host-gateway"
     ports:
       - "127.0.0.1:8080:8080"
+    volumes:
+      - pos-data:/data  # the providers added in the page
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/')"]
       interval: 5s

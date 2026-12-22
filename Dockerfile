@@ -16,7 +16,7 @@ WORKDIR /app
 COPY pyproject.toml README.md LICENSE ./
 COPY src ./src
 COPY --from=web /src/pos_web/static ./src/pos_web/static
-RUN pip install . \
+RUN pip install ".[web]" \
     && useradd --create-home app \
     && mkdir /data && chown app /data
 
