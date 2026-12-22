@@ -3,7 +3,7 @@ import { Check, Copy, RotateCw } from '@lucide/vue'
 import { computed, ref } from 'vue'
 import { Button } from '@/components/ui/button'
 import { chartsOf } from '@/lib/chart'
-import type { ApprovalPart, TextPart, ToolPart, Turn } from '@/lib/chat'
+import { type ApprovalPart, changedData, type TextPart, type ToolPart, type Turn } from '@/lib/chat'
 import { renderMarkdown } from '@/lib/markdown'
 import ApprovalBill from './ApprovalBill.vue'
 import DataChart from './DataChart.vue'
@@ -51,6 +51,16 @@ const charts = computed(() =>
     : chartsOf(props.turn.parts.filter((part) => part.kind === 'tool')),
 )
 
+// Asking again could do it a second time, so there is no button for it.
+const warning = computed(() => {
+  if (props.turn.running || !props.turn.error) return ''
+  return {
+    no: '',
+    maybe: 'An action may have been carried out. Check before you ask for it again.',
+    yes: 'The action above was carried out. Asking again could do it a second time.',
+  }[changedData(props.turn)]
+})
+
 const copied = ref(false)
 async function copy() {
   try {
@@ -87,13 +97,14 @@ async function copy() {
       <DataChart v-for="(chart, index) in charts" :key="index" :chart="chart" :draw="watched" />
 
       <p v-if="turn.error" class="break-words text-destructive" role="alert">{{ turn.error }}</p>
-      <div v-if="!turn.running && (answer || turn.error)" class="-ml-2 flex gap-1">
+      <p v-if="warning" class="font-medium">{{ warning }}</p>
+      <div v-if="!turn.running && (answer || (turn.error && !warning))" class="-ml-2 flex gap-1">
         <Button v-if="answer" variant="ghost" size="sm" class="text-muted-foreground" @click="copy">
           <component :is="copied ? Check : Copy" aria-hidden="true" />
           <span aria-live="polite">{{ copied ? 'Copied' : 'Copy answer' }}</span>
         </Button>
         <Button
-          v-if="turn.error && canRepeat"
+          v-if="turn.error && canRepeat && !warning"
           variant="ghost"
           size="sm"
           class="text-muted-foreground"

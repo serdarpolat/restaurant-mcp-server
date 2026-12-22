@@ -1,7 +1,15 @@
 /** The chats, kept in this browser. Each has its own storage entry, so two open tabs do not
  * overwrite each other. The server remembers a chat only while it runs. */
 import { computed, reactive, ref } from 'vue'
-import { applyEvent, endTurn, errorOf, newTurn, readEvents, type Turn } from './chat'
+import {
+  type ApprovalPart,
+  applyEvent,
+  endTurn,
+  errorOf,
+  newTurn,
+  readEvents,
+  type Turn,
+} from './chat'
 import { active } from './models'
 
 export type Chat = {
@@ -154,6 +162,8 @@ export async function ask(chat: Chat, message: string): Promise<boolean> {
       if (abort.signal.aborted) break
       if (event.type === 'start') chat.conversationId = event.conversation_id
       else applyEvent(turn, event)
+      // Closing the page must not hide what was done. Text alone can be lost.
+      if (event.type !== 'text') save(chat)
     }
     if (turn.running) turn.error = 'The connection to the chat server was lost.'
   } catch (error) {
@@ -167,6 +177,29 @@ export async function ask(chat: Chat, message: string): Promise<boolean> {
     save(chat)
   }
   return true
+}
+
+/** Sends the user's click on an approval. Returns what went wrong, or ''. */
+export async function answer(part: ApprovalPart, approve: boolean): Promise<string> {
+  const chat = chats.value.find((c) => c.turns.at(-1)?.parts.some((p) => p === part))
+  const note = (sent?: boolean) => {
+    part.sent = sent
+    if (chat) save(chat)
+  }
+  note(approve) // before it is sent: the page can be closed at any moment
+  try {
+    const response = await fetch(`/api/approvals/${part.id}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ approve }),
+    })
+    if (response.ok) return ''
+    note()
+    return await errorOf(response)
+  } catch {
+    note()
+    return 'The chat server cannot be reached. Try again.'
+  }
 }
 
 /** Chats by age, for the list. */
