@@ -26,10 +26,14 @@ Repository = "https://github.com/serdarpolat/restaurant-mcp-server"
 
 [project.optional-dependencies]
 dev = [
+    "anthropic>=2.8",
     "pytest>=8.0",
     "pytest-asyncio>=0.23",
     "pyyaml>=6.0",
     "ruff>=0.6",
+]
+web = [
+    "anthropic>=2.8",  # Claude models in the web chat; other providers need nothing extra
 ]
 eval = [
     "anthropic>=0.49",

@@ -56,7 +56,9 @@ class FakeModel:
 def web(pos_api):
     def start(model: FakeModel) -> httpx.AsyncClient:
         app = create_app(
-            lambda name: ChatModel(name, "http://llm/v1", transport=httpx.MockTransport(model))
+            lambda provider, name: ChatModel(
+                name, "http://llm/v1", transport=httpx.MockTransport(model)
+            )
         )
         return httpx.AsyncClient(
             transport=httpx.ASGITransport(app=app), base_url="http://localhost"
@@ -66,7 +68,9 @@ def web(pos_api):
 
 
 async def ask(http: httpx.AsyncClient, message: str, **extra) -> list[dict]:
-    response = await http.post("/api/chat", json={"message": message, "model": "m", **extra})
+    response = await http.post(
+        "/api/chat", json={"message": message, "model": "m", "provider_id": "local", **extra}
+    )
     assert response.status_code == 200, response.text
     return [json.loads(line[6:]) for line in response.text.splitlines() if line]
 
@@ -118,7 +122,11 @@ async def test_payment_waits_for_the_users_click(web, pos_api, approve, status):
         sse("Finished."),
     )
     async with web(model) as http:
-        body = {"message": "2 Ayran for Hall 3. They pay cash.", "model": "m"}
+        body = {
+            "message": "2 Ayran for Hall 3. They pay cash.",
+            "model": "m",
+            "provider_id": "local",
+        }
         turn = asyncio.create_task(http.post("/api/chat", json=body))
         approvals = http._transport.app.state.approvals
         async with asyncio.timeout(20):
@@ -160,17 +168,10 @@ async def test_invalid_tool_arguments_go_back_to_the_model(web):
 
 async def test_unknown_chat_and_foreign_host_are_refused(web):
     async with web(FakeModel()) as http:
-        body = {"message": "Hi", "model": "m", "conversation_id": "gone"}
+        body = {"message": "Hi", "model": "m", "provider_id": "local", "conversation_id": "gone"}
         assert (await http.post("/api/chat", json=body)).status_code == 404
-        foreign = await http.get("/api/models", headers={"Host": "evil.example"})
+        foreign = await http.get("/api/providers", headers={"Host": "evil.example"})
         assert foreign.status_code == 400
-
-
-async def test_models_reports_an_unreachable_server(web, monkeypatch):
-    monkeypatch.setenv("POS_WEB_LLM_URL", "http://127.0.0.1:9/v1")
-    async with web(FakeModel()) as http:
-        answer = (await http.get("/api/models")).json()
-    assert answer["models"] == [] and "127.0.0.1:9" in answer["error"]
 
 
 @pytest.mark.parametrize(

@@ -18,6 +18,7 @@ from mcp import Client
 from mcp.types import ElicitResult
 
 from pos_mcp.server import INSTRUCTIONS, mcp
+from pos_web.claude import ClaudeModel
 from pos_web.llm import (
     ChatModel,
     LLMError,
@@ -77,7 +78,7 @@ class Approvals:
 
 
 async def run_turn(
-    conversation: Conversation, message: str, model: ChatModel, approvals: Approvals
+    conversation: Conversation, message: str, model: ChatModel | ClaudeModel, approvals: Approvals
 ) -> AsyncIterator[Event]:
     """Answer `message`. Closing the iterator (the user pressed Stop, or left) ends the turn."""
     queue: asyncio.Queue[Event | None] = asyncio.Queue()
@@ -97,7 +98,7 @@ class _Turn:
         self,
         conversation: Conversation,
         message: str,
-        model: ChatModel,
+        model: ChatModel | ClaudeModel,
         approvals: Approvals,
         queue: asyncio.Queue[Event | None],
     ):
@@ -155,17 +156,10 @@ class _Turn:
                 if not self.text:
                     raise LLMError("The model sent an empty answer. Try again.")
                 return self.text
-            messages.append(
-                {
-                    "role": "assistant",
-                    "content": reply.content,
-                    "tool_calls": reply.tool_calls,
-                }
-            )
+            messages.append(self.model.assistant_message(reply))
             self.emit({"type": "step"})
-            for call in reply.tool_calls:
-                result = await self._call(client, call)
-                messages.append({"role": "tool", "tool_call_id": call["id"], "content": result})
+            results = [(call["id"], *await self._call(client, call)) for call in reply.tool_calls]
+            messages += self.model.tool_messages(results)
         raise LLMError(f"No answer after {MAX_STEPS} steps. Try a more specific question.")
 
     def _on_text(self, raw: str) -> None:
@@ -174,7 +168,7 @@ class _Turn:
             self.text = text
             self.emit({"type": "text", "text": text})
 
-    async def _call(self, client: Client, call: dict[str, Any]) -> str:
+    async def _call(self, client: Client, call: dict[str, Any]) -> tuple[str, bool]:
         key, name = secrets.token_urlsafe(8), call["function"]["name"]
         raw = call["function"]["arguments"] or "{}"
         try:
@@ -193,7 +187,7 @@ class _Turn:
             except Exception as exc:  # noqa: BLE001 - the model can correct a bad call
                 text, failed = f"{type(exc).__name__}: {exc}", True
         self.emit({"type": "tool_end", "id": key, "error": failed, "result": text})
-        return text
+        return text, failed
 
     async def _ask_user(self, context: Any, params: Any) -> ElicitResult:
         key, answer = self.approvals.open()

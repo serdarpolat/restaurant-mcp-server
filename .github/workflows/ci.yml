@@ -46,7 +46,7 @@ jobs:
       - run: docker compose up -d --build --wait
       - run: curl --fail http://localhost:8000/reports/daily-summary
       - run: curl --fail --silent http://localhost:8080/ | grep 'Restaurant chat'
-      - run: curl --fail http://localhost:8080/api/models
+      - run: curl --fail http://localhost:8080/api/providers
       - if: failure()
         run: docker compose ps -a && docker compose logs --tail 50
       - run: docker compose down

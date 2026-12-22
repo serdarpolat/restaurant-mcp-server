@@ -5,6 +5,7 @@ import re
 from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass, field
 from typing import Any
+from urllib.parse import urlsplit
 
 import httpx
 
@@ -79,6 +80,15 @@ class Reply:
 
     content: str = ""
     tool_calls: list[dict[str, Any]] = field(default_factory=list)
+    native: Any = None  # the provider's own form of the message, if it must be sent back as is
+
+
+def _http_error(status: int, text: str) -> LLMError:
+    if status == 401:
+        return LLMError("The provider did not accept the API key.")
+    if status == 429:
+        return LLMError(f"The provider's rate limit is reached. {text[:300]}")
+    return LLMError(f"The model server answered {status}: {text[:500]}")
 
 
 class ChatModel:
@@ -95,6 +105,9 @@ class ChatModel:
         self.model = model
         self.base_url = base_url
         self.max_tokens = max_tokens
+        # OpenAI's newer models refuse the name every other server still expects.
+        openai = urlsplit(base_url).hostname == "api.openai.com"
+        self.limit = "max_completion_tokens" if openai else "max_tokens"
         self.http = httpx.AsyncClient(
             base_url=base_url.rstrip("/") + "/",
             headers={"Authorization": f"Bearer {api_key}"} if api_key else {},
@@ -118,7 +131,7 @@ class ChatModel:
                 "messages": messages,
                 "tools": tools,
                 "tool_choice": "auto",
-                "max_tokens": self.max_tokens,
+                self.limit: self.max_tokens,
                 "stream": True,
             }
         ):
@@ -140,6 +153,8 @@ class ChatModel:
                             "function": {"name": "", "arguments": ""},
                         },
                     )
+                    if part.get("extra_content"):  # Gemini wants its signature back
+                        call["extra_content"] = part["extra_content"]
                     function = part.get("function") or {}
                     call["id"] = part.get("id") or call["id"]
                     call["function"]["name"] = function.get("name") or call["function"]["name"]
@@ -149,14 +164,23 @@ class ChatModel:
             call["id"] = call["id"] or f"call_{position}"
         return reply
 
+    def assistant_message(self, reply: Reply) -> dict[str, Any]:
+        """The reply as the next request must repeat it."""
+        return {"role": "assistant", "content": reply.content, "tool_calls": reply.tool_calls}
+
+    def tool_messages(self, results: list[tuple[str, str, bool]]) -> list[dict[str, Any]]:
+        """Tool results: (call id, text, failed)."""
+        return [
+            {"role": "tool", "tool_call_id": call_id, "content": text}
+            for call_id, text, _ in results
+        ]
+
     async def _chunks(self, body: dict[str, Any]) -> AsyncIterator[dict[str, Any]]:
         try:
             async with self.http.stream("POST", "chat/completions", json=body) as response:
                 if response.is_error:
                     text = (await response.aread()).decode(errors="replace")
-                    raise LLMError(
-                        f"The model server answered {response.status_code}: {text[:500]}"
-                    )
+                    raise _http_error(response.status_code, text)
                 async for line in response.aiter_lines():
                     if not line.startswith("data:"):
                         continue
@@ -184,7 +208,8 @@ async def list_models(
     ) as http:
         try:
             response = await http.get("models")
-            response.raise_for_status()
+            if response.is_error:
+                raise _http_error(response.status_code, response.text)
             ids = [m["id"] for m in response.json()["data"]]
         except (httpx.HTTPError, ValueError, KeyError, TypeError) as exc:
             raise LLMError(f"Cannot list models at {base_url} ({type(exc).__name__}).") from exc
