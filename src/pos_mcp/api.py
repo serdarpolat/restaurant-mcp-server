@@ -17,6 +17,10 @@ from typing import Any
 import httpx
 from mcp.server.mcpserver.exceptions import ToolError
 
+from pos_api.env import load_env
+
+load_env()  # before the first setting is read
+
 POS_API_URL = os.getenv("POS_API_URL")
 ACTOR = os.getenv("POS_MCP_ACTOR", "mcp:assistant")
 
@@ -25,7 +29,7 @@ _client: httpx.AsyncClient | None = None
 
 def prepare_embedded() -> None:
     """Create/refresh the demo database for embedded mode. Logs to stderr (stdout is MCP)."""
-    if "DATABASE_URL" not in os.environ:
+    if not os.environ.get("DATABASE_URL"):
         data_dir = Path.home() / ".restaurant-mcp-server"
         data_dir.mkdir(parents=True, exist_ok=True)
         os.environ["DATABASE_URL"] = f"sqlite:///{(data_dir / 'restaurant.db').as_posix()}"
