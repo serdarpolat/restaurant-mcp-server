@@ -52,6 +52,7 @@ from pos_api.db.models import (
     DiningTable,
     Expense,
     ExpenseCategory,
+    ImportInfo,
     Ingredient,
     MenuItem,
     Modifier,
@@ -1564,6 +1565,14 @@ def data_info(db_engine: Engine) -> DataInfo:
         return session.exec(select(DataInfo)).first() or DataInfo()
 
 
+def is_own_data(db_engine: Engine) -> bool:
+    """Did the restaurant import its own data? Then nothing here may replace it."""
+    if not inspect(db_engine).has_table(ImportInfo.__tablename__):
+        return False
+    with Session(db_engine) as session:
+        return session.exec(select(ImportInfo)).first() is not None
+
+
 def refresh_allowed_by_env() -> bool:
     return os.getenv("POS_DEMO_REFRESH", "1") != "0"
 
@@ -1578,7 +1587,7 @@ def schema_outdated(db_engine: Engine) -> bool:
         return False  # a new database: nothing to upgrade
     for table in SQLModel.metadata.sorted_tables:
         if table.name not in existing:
-            if table.name == DataInfo.__tablename__:
+            if table.name in (DataInfo.__tablename__, ImportInfo.__tablename__):
                 continue  # can be added to a database that has everything else
             return True
         columns = {c["name"] for c in inspector.get_columns(table.name)}
@@ -1601,14 +1610,21 @@ def ensure_demo_data(
     database untouched. Without `days`, new data covers as many days as the old did.
     A database created by an older version of the project (missing tables or columns)
     is rebuilt as well: the demo data has no migrations.
-    Returns "seeded", "refreshed", "upgraded" or "fresh".
+    Data the restaurant imported itself is never replaced.
+    Returns "seeded", "refreshed", "upgraded", "fresh" or "not used: this is your own data".
     """
     now = now or datetime.now(RESTAURANT_TZ).replace(microsecond=0)
     db_engine = db_engine or engine
     info = data_info(db_engine)
     days = days or info.days or DAYS
-    may_replace = refresh_allowed_by_env() and info.auto_refresh
+    own = is_own_data(db_engine)
+    may_replace = refresh_allowed_by_env() and info.auto_refresh and not own
     if schema_outdated(db_engine):
+        if own:
+            raise SystemExit(
+                "Your imported data was saved by an older version. Move or delete the database "
+                f"({db_engine.url}), start again and import your files once more."
+            )
         if not may_replace:
             raise SystemExit(
                 "The demo database was created by an older version, and replacing it is turned "
@@ -1617,6 +1633,8 @@ def ensure_demo_data(
         seed(reset=True, days=days, db_engine=db_engine, now=now, verbose=False)
         return "upgraded"
     create_db_and_tables(db_engine)
+    if own:
+        return "not used: this is your own data"
     with Session(db_engine) as session:
         newest = session.exec(select(Order.opened_at).order_by(Order.opened_at.desc())).first()
     if newest is None:

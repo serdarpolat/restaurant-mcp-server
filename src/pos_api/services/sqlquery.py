@@ -22,6 +22,7 @@ from typing import Any
 from sqlmodel import Session
 
 from pos_api.errors import Invalid
+from pos_api.services import recorded
 from pos_api.services.analytics import (
     NAME_COLUMN,
     TABLES,
@@ -359,10 +360,11 @@ def run(
     if problem := _quoted_columns(text, wanted):
         raise Invalid(problem)
 
+    gaps = recorded.missing(session)
     db = sqlite3.connect(":memory:")
     try:
         for name in wanted:
-            _load(db, name, data.table(name))
+            _load(db, name, recorded.blank_rows(gaps, data.table(name)))
         _create_views(db, wanted)
         db.create_function("today", 0, lambda: today().isoformat(), deterministic=True)
         db.commit()
@@ -412,8 +414,10 @@ def run(
         raise Invalid(f"{' '.join(said)}{_resend(fixed)}")
 
     rows = [{n: _plain(v) for n, v in zip(names, row, strict=True)} for row in fetched[:limit]]
+    lost = recorded.in_query(gaps, wanted, {w.lower() for w in _WORD.findall(text)})
     return {
         **info,
+        **({"not_recorded": lost} if lost else {}),
         "tables_read": {
             name: ("this period" if cut and name not in UNDATED else "all rows") for name in wanted
         },

@@ -1,9 +1,12 @@
 <script setup lang="ts">
+import { computed, onMounted } from 'vue'
+import { loadStatus, status } from '@/lib/data'
+
 defineProps<{ disabled: boolean }>()
 defineEmits<{ ask: [question: string] }>()
 
 // Questions the demo data can answer (docs/QUESTIONS.md).
-const board = [
+const demo = [
   {
     title: 'Sales',
     questions: [
@@ -37,6 +40,46 @@ const board = [
     ],
   },
 ]
+
+// Imported data: no names of the demo restaurant, nothing the files did not hold.
+const own = [
+  {
+    title: 'Sales',
+    questions: [
+      'What was our total revenue by month?',
+      'Which weekday brings in the most revenue?',
+      'At what hour do we get the most orders?',
+    ],
+  },
+  {
+    title: 'Menu',
+    questions: [
+      'What are our top 5 items of all time?',
+      'Which items sold the least?',
+      'Which items are often ordered together?',
+    ],
+  },
+  {
+    title: 'Staff',
+    needs: 'staff',
+    questions: ['Who took the most orders?', 'Who has the highest average ticket?'],
+  },
+  {
+    title: 'Guests',
+    needs: 'customers',
+    questions: ['Who are our best customers?', 'Which regulars stopped coming?'],
+  },
+]
+
+const board = computed(() => {
+  if (!status.value?.own_data) return demo
+  const missing = status.value.not_recorded
+  return own.filter((group) => !group.needs || !(group.needs in missing))
+})
+
+onMounted(() => {
+  if (!status.value) void loadStatus()
+})
 </script>
 
 <template>

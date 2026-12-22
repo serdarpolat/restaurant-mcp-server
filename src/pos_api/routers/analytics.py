@@ -12,7 +12,7 @@ from fastapi import APIRouter, Query
 from pydantic import BaseModel, Field
 
 from pos_api.deps import SessionDep
-from pos_api.services import analytics, insights, sqlquery
+from pos_api.services import analytics, insights, recorded, sqlquery
 from pos_api.services.analytics import Data, window
 
 router = APIRouter(prefix="/analytics", tags=["analytics"])
@@ -48,9 +48,11 @@ class SqlRequest(BaseModel):
 
 
 @router.get("/schema")
-def schema(table: str | None = None) -> dict[str, Any]:
+def schema(session: SessionDep, table: str | None = None) -> dict[str, Any]:
     """Tables, columns and metrics. With `table`: that table's columns explained."""
+    lost = recorded.texts(recorded.missing(session))
     return {
+        **({"not_recorded": lost} if lost else {}),
         "tables": analytics.describe(table),
         "sql_views": {name: text for name, (_, _, text) in sqlquery.VIEWS.items()},
         "periods": [*analytics.PERIODS, "last_N_days"],
@@ -81,7 +83,7 @@ def query(session: SessionDep, body: QueryRequest) -> dict[str, Any]:
     )
     if body.dataset in analytics.UNDATED:
         info = {"period": "not applicable: this table has no dates (it is the state today)"}
-    return {**info, **result}
+    return {**info, **recorded.mark_query(session, result)}
 
 
 @router.post("/sql")
@@ -94,7 +96,7 @@ def sql(session: SessionDep, body: SqlRequest) -> dict[str, Any]:
 def overview(
     session: SessionDep, period: Period = None, date_from: DateFrom = None, date_to: DateTo = None
 ) -> dict[str, Any]:
-    return insights.overview(session, period, date_from, date_to)
+    return recorded.mark(session, insights.overview(session, period, date_from, date_to))
 
 
 @router.get("/menu")
@@ -108,8 +110,11 @@ def menu(
     order: Order = "desc",
     limit: Annotated[int, Query(ge=1, le=200)] = 50,
 ) -> dict[str, Any]:
-    return insights.menu_performance(
-        session, period, date_from, date_to, category, sort_by, order, limit
+    return recorded.mark(
+        session,
+        insights.menu_performance(
+            session, period, date_from, date_to, category, sort_by, order, limit
+        ),
     )
 
 
@@ -124,8 +129,11 @@ def customers(
     sort_by: str = "total_spent",
     limit: Annotated[int, Query(ge=1, le=200)] = 20,
 ) -> dict[str, Any]:
-    return insights.customer_insights(
-        session, period, date_from, date_to, customer, segment, sort_by, limit
+    return recorded.mark(
+        session,
+        insights.customer_insights(
+            session, period, date_from, date_to, customer, segment, sort_by, limit
+        ),
     )
 
 
@@ -141,8 +149,11 @@ def pairs(
     sort_by: str = "orders",
     limit: Annotated[int, Query(ge=1, le=100)] = 20,
 ) -> dict[str, Any]:
-    return insights.item_pairs(
-        session, period, date_from, date_to, item, category, min_orders, sort_by, limit
+    return recorded.mark(
+        session,
+        insights.item_pairs(
+            session, period, date_from, date_to, item, category, min_orders, sort_by, limit
+        ),
     )
 
 
@@ -150,7 +161,7 @@ def pairs(
 def labor(
     session: SessionDep, period: Period = None, date_from: DateFrom = None, date_to: DateTo = None
 ) -> dict[str, Any]:
-    return insights.labor_report(session, period, date_from, date_to)
+    return recorded.mark(session, insights.labor_report(session, period, date_from, date_to))
 
 
 @router.get("/inventory")
@@ -161,11 +172,13 @@ def inventory(
     date_to: DateTo = None,
     ingredient: str | None = None,
 ) -> dict[str, Any]:
-    return insights.inventory_report(session, period, date_from, date_to, ingredient)
+    return recorded.mark(
+        session, insights.inventory_report(session, period, date_from, date_to, ingredient)
+    )
 
 
 @router.get("/service")
 def service(
     session: SessionDep, period: Period = None, date_from: DateFrom = None, date_to: DateTo = None
 ) -> dict[str, Any]:
-    return insights.service_report(session, period, date_from, date_to)
+    return recorded.mark(session, insights.service_report(session, period, date_from, date_to))

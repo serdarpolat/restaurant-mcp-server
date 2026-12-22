@@ -55,7 +55,7 @@ def test_a_failure_keeps_the_old_data(client, monkeypatch):
     with pytest.raises(RuntimeError):
         client.post("/data/regenerate", json={"days": 7})
     assert client.get("/data").json() == before
-    assert not demo_data._regenerating.locked()
+    assert not demo_data._replacing.locked()
 
 
 def test_a_locked_database_is_left_alone(client, engine, monkeypatch):

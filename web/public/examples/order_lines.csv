@@ -1,0 +1,6 @@
+order_id,item,quantity,unit_price,options,voided,void_reason
+1001,Margherita Pizza,2,240,Extra cheese,no,
+1001,Lemonade,2,60,,no,
+1001,Lentil Soup,1,90,,yes,Ordered by mistake
+1002,Margherita Pizza,1,240,,no,
+1003,Lentil Soup,1,90,,no,

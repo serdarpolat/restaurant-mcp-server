@@ -28,8 +28,9 @@ cannot answer - is in [docs/QUESTIONS.md](docs/QUESTIONS.md).
 </p>
 
 > [!WARNING]
-> **Work in progress: demo data only.** This project runs on generated data for a fictional
-> restaurant. It is not connected to any real POS system, the API has no authentication, and
+> **Work in progress.** This project runs on generated data for a fictional restaurant, or on
+> [CSV files you upload](#your-own-data) to ask questions about your own sales. It is not
+> connected to any real POS system, the API has no authentication, and
 > it is not ready for real restaurants or real money. Run it on your own computer and do not
 > expose the API or the HTTP MCP endpoint to a network. Connecting a real POS (behind
 > authentication, read-only first) is planned but not built yet.
@@ -199,10 +200,36 @@ server. With a model in LM Studio, the default, nothing leaves your computer.
 - API keys are stored unencrypted in `~/.restaurant-mcp-server/providers.json`. They are never
   sent back to the page, and a saved key is dropped when you change the provider's address.
 - `POS_WEB_LLM_URL` sets the address of the first provider, before you have changed any.
+- **Your own data:** upload your menu and orders as CSV files, see [below](#your-own-data).
 - **Data page:** see what the database holds, replace it with new demo data (30 days to a
   year), and choose whether old demo data is replaced on start. Replacing deletes everything,
   including orders you made in the chat; the page asks first.
 - Chats are kept in memory only and are gone when the server stops.
+
+### Your own data
+
+The Data page of the web chat replaces the demo data with your own menu and orders. It takes
+three CSV files with these column names in the first row
+([examples](web/public/examples)):
+
+| File | Required | Optional |
+|---|---|---|
+| Menu | `item`, `category`, `price` | `active` (yes/no) |
+| Orders | `order_id`, `opened_at`, `channel` (dine_in, pickup, delivery) | `status` (paid, cancelled), `closed_at`, `table`, `staff`, `customer`, `payment_method`, `source`, `discount`, `discount_reason`, `tip`, `guest_count`, `total` (only compared) |
+| Order lines | `order_id`, `item`, `quantity`, `unit_price` | `options`, `voided` (yes/no), `void_reason` |
+
+- Times are the restaurant's local time: `2026-12-22 19:30` or `22.12.2026 19:30`. Comma or
+  semicolon files, decimal commas and files saved by Excel on Windows work.
+- The files are checked first. Every problem is listed with its row and column, and nothing
+  is saved until there is none. Values that can be read in two ways (`1,234`, `03/04/2026`)
+  are refused rather than guessed.
+- Everything in the database is replaced, there is no merging: upload the full period again
+  to add newer orders. Imported data is never refreshed automatically.
+- Costs, stock, wages, delivery times and ratings cannot be imported yet. Reports leave those
+  figures empty and tell the model why, so "what was our profit?" is answered with "not in the
+  data" instead of a wrong number.
+- One order has one payment method, and quantities are whole numbers. Everybody in `staff`
+  counts as a waiter.
 
 To work on the page, run `uv run --extra web restaurant-pos-web` and, in `web/`, `npm run dev`
 (http://localhost:5173, reloads as you edit).
@@ -367,7 +394,7 @@ Run `restaurant-pos-api` and open http://127.0.0.1:8000/docs for the interactive
 | Analytics | `GET /analytics/schema`, `POST /analytics/query`, `POST /analytics/sql`, `GET /analytics/overview`, `/menu`, `/customers`, `/pairs`, `/labor`, `/inventory`, `/service` |
 | Reservations | `GET /reservations?date_from=&date_to=&status=&table=&guest=` |
 | Audit | `GET /audit-log` |
-| Data | `GET /data`, `POST /data/regenerate`, `PUT /data/auto-refresh` |
+| Data | `GET /data`, `POST /data/regenerate`, `PUT /data/auto-refresh`, `POST /data/import?check=` |
 
 Design choices that matter when an AI agent is the client:
 
@@ -689,7 +716,8 @@ check the order in the POS, not the chat.
 - [x] Web chat with a local model
 - [x] Web chat: add model providers in the page
 - [x] Web chat: manage the demo data
-- [ ] Web chat: load your own data
+- [x] Web chat: load your own menu and orders
+- [ ] Import costs, stock and shifts
 - [ ] Authentication, then a read-only connection to a real POS
 - [x] Demo video
 

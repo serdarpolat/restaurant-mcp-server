@@ -403,3 +403,12 @@ class DataInfo(SQLModel, table=True):
     days: int | None = None  # days of history the demo data was made with
     created_at: datetime | None = None
     auto_refresh: bool = True  # make new demo data on start when the newest order is old
+
+
+class ImportInfo(SQLModel, table=True):
+    """One row if this is the restaurant's own data. Such data is never refreshed."""
+
+    __tablename__ = "import_info"
+
+    id: int | None = Field(default=None, primary_key=True)
+    not_recorded: str = ""  # names of services/recorded.py GAPS, comma-separated

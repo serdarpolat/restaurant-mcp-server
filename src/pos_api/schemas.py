@@ -4,7 +4,7 @@ from datetime import date, datetime
 from decimal import Decimal
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, PlainSerializer
+from pydantic import Base64Bytes, BaseModel, ConfigDict, Field, PlainSerializer
 
 from pos_api.db.models import (
     OrderChannel,
@@ -317,15 +317,16 @@ class DailySummary(BaseModel):
     date: date
     orders_paid: int
     orders_open: int
-    orders_cancelled: int
+    orders_cancelled: int | None
     gross_sales: Money
-    discounts: Money
+    discounts: Money | None
     net_sales: Money
     avg_ticket: Money
     by_channel: dict[str, Money]
-    by_payment_method: dict[str, Money]
-    voided_items: int
-    voided_value: Money
+    by_payment_method: dict[str, Money] | None
+    voided_items: int | None
+    voided_value: Money | None
+    not_recorded: dict[str, str] | None = None  # imported data without these; null above
 
 
 # ---------- Audit ----------
@@ -354,5 +355,37 @@ class DataStatus(BaseModel):
     changes: int  # writes made through the API since the data was made
     days: int | None  # None: made before this was recorded
     created_at: datetime | None
+    own_data: bool  # imported by the restaurant, not demo data
+    not_recorded: dict[str, str]  # what imported data lacks
     auto_refresh: bool
     auto_refresh_locked: bool  # turned off by POS_DEMO_REFRESH=0
+
+
+class ImportFiles(BaseModel):
+    """The three CSV files, base64-encoded: their text encoding is found out here."""
+
+    menu: Base64Bytes
+    orders: Base64Bytes
+    order_lines: Base64Bytes
+
+
+class ImportProblem(BaseModel):
+    file: str
+    row: int | None  # line in the file, the header is 1
+    column: str | None
+    message: str
+
+
+class ImportReport(BaseModel):
+    ok: bool
+    problems: list[ImportProblem]  # the first ones; problem_count has them all
+    problem_count: int
+    warnings: list[str]
+    ignored_columns: dict[str, list[str]]
+    menu_items: int
+    orders: int
+    order_lines: int
+    first_order: datetime | None
+    last_order: datetime | None
+    revenue: Money | None
+    not_recorded: list[str]

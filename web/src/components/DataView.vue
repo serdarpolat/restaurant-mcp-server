@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { LoaderCircle, RotateCw } from '@lucide/vue'
 import { computed, nextTick, onMounted, ref, useTemplateRef, watch } from 'vue'
+import ImportData from '@/components/ImportData.vue'
 import { Button } from '@/components/ui/button'
 import {
   error,
@@ -56,7 +57,13 @@ onMounted(loadStatus)
       <div>
         <h1 class="text-3xl font-bold tracking-tight">Data</h1>
         <p class="mt-2 max-w-prose text-muted-foreground">
-          The restaurant is made up, and so is everything it sold. The chat answers from this data.
+          <template v-if="status?.own_data">
+            This is your restaurant's own data. The chat answers from it.
+          </template>
+          <template v-else>
+            The restaurant is made up, and so is everything it sold. The chat answers from this
+            data.
+          </template>
         </p>
       </div>
 
@@ -77,7 +84,7 @@ onMounted(loadStatus)
             Orders from {{ localDate(status.first_order) }} to
             {{ localDate(status.last_order, true)
             }}<template v-if="status.created_at"
-              >, made on {{ localDate(status.created_at, true) }}</template
+              >, {{ status.own_data ? 'imported' : 'made' }} on {{ localDate(status.created_at, true) }}</template
             >.
           </p>
           <p v-else class="py-3">There are no orders.</p>
@@ -91,18 +98,28 @@ onMounted(loadStatus)
               <dd class="font-medium">{{ number.format(table.rows) }}</dd>
             </div>
           </dl>
+          <details v-if="status.own_data" class="mt-4">
+            <summary class="cursor-pointer">What the chat cannot answer from this data</summary>
+            <ul class="mt-2 list-disc space-y-1 pl-5 text-muted-foreground">
+              <li v-for="(text, name) in status.not_recorded" :key="name">{{ text }}</li>
+            </ul>
+          </details>
         </section>
+
+        <ImportData />
 
         <section>
           <h2 class="border-b-2 border-primary pb-1 text-lg font-bold text-primary">
-            Make new demo data
+            {{ status.own_data ? 'Go back to demo data' : 'Make new demo data' }}
           </h2>
           <p v-if="making" class="flex items-center gap-2 py-4" role="status">
             <LoaderCircle class="size-4 shrink-0 animate-spin" aria-hidden="true" />
-            Making new data. This can take a minute; the old data stays until it is ready.
+            Preparing the data. This can take a minute; the old data stays until it is ready.
           </p>
           <div v-else-if="confirming" class="mt-4 rounded-md bg-muted p-5">
-            <p class="font-semibold">Delete all current data?</p>
+            <p class="font-semibold">
+              {{ status.own_data ? 'Delete the data you imported?' : 'Delete all current data?' }}
+            </p>
             <p class="mt-1">
               Everything listed above is replaced{{ changes }}. This cannot be undone. Earlier
               answers in the chat may name orders that no longer exist.
@@ -128,7 +145,7 @@ onMounted(loadStatus)
           </template>
         </section>
 
-        <section>
+        <section v-if="!status.own_data">
           <h2 class="border-b-2 border-primary pb-1 text-lg font-bold text-primary">
             Automatic refresh
           </h2>
