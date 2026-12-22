@@ -37,14 +37,14 @@ async function answer(approve: boolean) {
 </script>
 
 <template>
-  <section class="my-3 max-w-md drop-shadow-md" aria-label="Approval needed">
+  <section class="max-w-md py-2 drop-shadow-md" aria-label="Approval needed">
     <div class="bill bg-secondary px-6 pt-5 text-secondary-foreground">
-      <p class="whitespace-pre-line break-words">{{ message }}</p>
+      <p class="text-lg leading-snug font-medium whitespace-pre-line break-words">{{ message }}</p>
       <div v-if="part.state === 'waiting'" class="mt-5 flex flex-wrap gap-2">
-        <Button :disabled="sending" @click="answer(true)">Approve</Button>
+        <Button class="bg-mint-ink text-mint hover:bg-mint-ink/85" :disabled="sending" @click="answer(true)">Approve</Button>
         <Button
           variant="ghost"
-          class="hover:bg-background/50 hover:text-inherit"
+          class="hover:bg-mint-ink/10 hover:text-inherit"
           :disabled="sending"
           @click="answer(false)"
         >
@@ -52,7 +52,7 @@ async function answer(approve: boolean) {
         </Button>
       </div>
       <p v-else class="mt-4 font-semibold" role="status">{{ outcome }}</p>
-      <p v-if="error" class="mt-3 text-sm text-destructive" role="alert">{{ error }}</p>
+      <p v-if="error" class="mt-3 text-sm font-semibold" role="alert">{{ error }}</p>
     </div>
   </section>
 </template>

@@ -52,11 +52,11 @@ onMounted(loadStatus)
 </script>
 
 <template>
-  <main class="flex-1 overflow-y-auto [scrollbar-gutter:stable]">
-    <div class="mx-auto max-w-3xl space-y-10 px-4 py-8 sm:px-6 sm:py-12">
-      <div>
-        <h1 class="text-3xl font-bold tracking-tight">Data</h1>
-        <p class="mt-2 max-w-prose text-muted-foreground">
+  <main class="min-h-0 min-w-0 flex-1 overflow-y-auto [scrollbar-gutter:stable]">
+    <div class="mx-auto max-w-5xl px-3.5 pt-8 pb-16 sm:pt-12">
+      <div class="px-1 pb-8">
+        <h1 class="text-5xl font-bold tracking-[-0.04em]">Data</h1>
+        <p class="mt-2 max-w-prose text-lg text-muted-foreground">
           <template v-if="status?.own_data">
             This is your restaurant's own data. The chat answers from it.
           </template>
@@ -67,7 +67,7 @@ onMounted(loadStatus)
         </p>
       </div>
 
-      <div v-if="error" ref="alert" class="rounded-md border border-destructive p-4" role="alert">
+      <div v-if="error" ref="alert" class="mb-10 rounded-2xl border border-destructive p-4" role="alert">
         <p class="break-words">{{ error }}</p>
         <Button v-if="!status" class="mt-3" variant="outline" size="sm" @click="loadStatus">
           <RotateCw aria-hidden="true" /> Try again
@@ -76,26 +76,26 @@ onMounted(loadStatus)
       <p v-else-if="!status" class="text-muted-foreground" role="status">Loading…</p>
 
       <template v-if="status">
-        <section>
-          <h2 class="border-b-2 border-primary pb-1 text-lg font-bold text-primary">
+        <section class="setting">
+          <h2 class="text-lg font-bold">
             What is in it
           </h2>
-          <p v-if="status.first_order && status.last_order" class="py-3">
+          <p v-if="status.first_order && status.last_order" class="pb-3">
             Orders from {{ localDate(status.first_order) }} to
             {{ localDate(status.last_order, true)
             }}<template v-if="status.created_at"
               >, {{ status.own_data ? 'imported' : 'made' }} on {{ localDate(status.created_at, true) }}</template
             >.
           </p>
-          <p v-else class="py-3">There are no orders.</p>
-          <dl class="grid gap-x-12 sm:grid-cols-2">
+          <p v-else class="pb-3">There are no orders.</p>
+          <dl class="grid gap-x-8 sm:grid-cols-2">
             <div
               v-for="table in status.tables"
               :key="table.name"
-              class="flex justify-between border-b py-2"
+              class="flex justify-between gap-3 border-t py-2"
             >
               <dt>{{ table.name }}</dt>
-              <dd class="font-medium">{{ number.format(table.rows) }}</dd>
+              <dd class="font-medium tabular-nums">{{ number.format(table.rows) }}</dd>
             </div>
           </dl>
           <details v-if="status.own_data" class="mt-4">
@@ -108,15 +108,15 @@ onMounted(loadStatus)
 
         <ImportData />
 
-        <section>
-          <h2 class="border-b-2 border-primary pb-1 text-lg font-bold text-primary">
+        <section class="setting">
+          <h2 class="text-lg font-bold">
             {{ status.own_data ? 'Go back to demo data' : 'Make new demo data' }}
           </h2>
-          <p v-if="making" class="flex items-center gap-2 py-4" role="status">
+          <p v-if="making" class="flex items-center gap-2" role="status">
             <LoaderCircle class="size-4 shrink-0 animate-spin" aria-hidden="true" />
             Preparing the data. This can take a minute; the old data stays until it is ready.
           </p>
-          <div v-else-if="confirming" class="mt-4 rounded-md bg-muted p-5">
+          <div v-else-if="confirming" class="rounded-2xl bg-muted p-5">
             <p class="font-semibold">
               {{ status.own_data ? 'Delete the data you imported?' : 'Delete all current data?' }}
             </p>
@@ -130,11 +130,15 @@ onMounted(loadStatus)
             </div>
           </div>
           <template v-else>
-            <fieldset class="mt-4">
+            <fieldset>
               <legend>How much history?</legend>
-              <div class="mt-2 flex flex-wrap gap-x-6 gap-y-2">
-                <label v-for="length in LENGTHS" :key="length.days" class="flex items-center gap-2">
-                  <input v-model="days" type="radio" :value="length.days" class="size-4 accent-primary" />
+              <div class="mt-2 flex flex-wrap gap-2">
+                <label
+                  v-for="length in LENGTHS"
+                  :key="length.days"
+                  class="flex min-h-10 items-center gap-2 rounded-xl border border-input px-3 hover:bg-accent has-checked:border-mark has-checked:bg-muted has-checked:font-semibold"
+                >
+                  <input v-model="days" type="radio" :value="length.days" class="size-4" />
                   {{ length.label }}
                 </label>
               </div>
@@ -145,14 +149,14 @@ onMounted(loadStatus)
           </template>
         </section>
 
-        <section v-if="!status.own_data">
-          <h2 class="border-b-2 border-primary pb-1 text-lg font-bold text-primary">
+        <section v-if="!status.own_data" class="setting">
+          <h2 class="text-lg font-bold">
             Automatic refresh
           </h2>
-          <label class="mt-4 flex items-start gap-3">
+          <label class="flex items-start gap-3">
             <input
               type="checkbox"
-              class="mt-1 size-4 shrink-0 accent-primary"
+              class="mt-1 size-4 shrink-0"
               :checked="status.auto_refresh"
               :disabled="status.auto_refresh_locked || making"
               @change="toggle"

@@ -18,9 +18,9 @@ const note = computed(
 </script>
 
 <template>
-  <Collapsible v-slot="{ open }" class="text-sm">
+  <Collapsible v-slot="{ open }">
     <CollapsibleTrigger
-      class="flex max-w-full items-center gap-2 rounded py-1 text-left text-muted-foreground hover:text-foreground"
+      class="flex max-w-full items-center min-h-8 gap-2 rounded text-left text-muted-foreground hover:text-foreground"
     >
       <LoaderCircle v-if="running" class="size-4 shrink-0 animate-spin" aria-hidden="true" />
       <CircleAlert
@@ -41,9 +41,9 @@ const note = computed(
       </span>
     </CollapsibleTrigger>
     <CollapsibleContent>
-      <div class="mt-1 mb-2 max-h-96 space-y-4 overflow-auto rounded-md bg-muted p-4">
+      <div class="mt-1 mb-3 max-h-96 space-y-4 overflow-auto rounded-2xl bg-muted p-4">
         <div>
-          <p class="font-semibold">{{ part.name }}</p>
+          <p class="font-mono text-xs">{{ part.name }}</p>
           <pre class="mt-1 font-sans whitespace-pre-wrap break-words text-muted-foreground">{{
             JSON.stringify(args, null, 2)
           }}</pre>
