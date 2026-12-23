@@ -1,12 +1,14 @@
-"""A restaurant's own menu and orders, from three CSV files.
+"""A restaurant's own menu and orders, from CSV files.
 
 Every problem is reported with its file, row and column, all of them at once, and nothing is
 saved while there is one: a half-right import would give wrong figures without a sign of it.
-For the same reason a value that can be read in two ways (1,234 or 03/04/2026) is refused.
+For the same reason a value that can be read in two ways (1,234 or 03/04/2026) is refused, and
+so is an order that is in two files.
+
+Files may use their own column names and words; the owner says what they mean (`matching`
+proposes it).
 """
 
-import csv
-import io
 import re
 from collections import Counter
 from collections.abc import Callable, Iterator
@@ -21,8 +23,10 @@ from sqlmodel import Session
 
 from pos_api.db import models as m
 from pos_api.db.database import RESTAURANT_TZ, create_db_and_tables
-from pos_api.schemas import ImportProblem, ImportReport
+from pos_api.errors import Invalid
+from pos_api.schemas import ImportProblem, ImportReport, ImportRequest, ImportSource
 from pos_api.services.recorded import GAPS
+from pos_api.services.tables import Unreadable, key, open_table
 from pos_api.timeutil import now, to_local
 
 MAX_PROBLEMS = 50
@@ -88,6 +92,32 @@ METHODS = {
 }
 SOURCES = {x.value.replace("_", ""): x for x in m.OrderSource}
 YES_NO = {"yes": True, "true": True, "1": True, "no": False, "false": False, "0": False}
+ACCEPTED: dict[str, dict[str, Any]] = {  # by tables.key
+    "active": YES_NO,
+    "channel": CHANNELS,
+    "status": STATUSES,
+    "payment_method": METHODS,
+    "source": SOURCES,
+    "voided": YES_NO,
+}
+CAN_BE_EMPTY = "payment_method"  # an empty one is reported as not known, not as something else
+EMPTY_MEANS = {
+    "status": "Its orders are read as paid.",
+    "discount": "Its orders are read as having no discount.",
+    "source": "Its orders are read as in_store.",
+    "voided": "Its lines are read as sold.",
+}
+
+
+def _named(field: str) -> dict[str, Any]:
+    """The values of a column by the name the user sees."""
+    if ACCEPTED[field] is YES_NO:
+        return {"yes": True, "no": False}
+    return {str(v.value).replace("dineIn", "dine_in"): v for v in ACCEPTED[field].values()}
+
+
+def choices(field: str) -> list[str] | None:
+    return list(_named(field)) if field in ACCEPTED else None
 
 
 class Unclear(ValueError):
@@ -171,15 +201,11 @@ def moment(text: str) -> datetime:
     return value.astimezone(UTC).replace(microsecond=0)
 
 
-def choice(options: dict[str, Any]) -> Callable[[str], Any]:
+def choice(field: str) -> Callable[[str], Any]:
     def read(text: str) -> Any:
-        key = re.sub(r"[\s_-]", "", text).lower()
-        if key not in options:
-            names = dict.fromkeys(
-                str(getattr(v, "value", k)).replace("dineIn", "dine_in") for k, v in options.items()
-            )
-            raise Unclear(f"'{text}' is not one of: {', '.join(names)}.")
-        return options[key]
+        if key(text) not in ACCEPTED[field]:
+            raise Unclear(f"'{text}' is not one of: {', '.join(_named(field))}.")
+        return ACCEPTED[field][key(text)]
 
     return read
 
@@ -190,20 +216,15 @@ def words(text: str) -> str:
 
 READERS: dict[str, Callable[[str], Any]] = {
     "price": amount,
-    "active": choice(YES_NO),
     "opened_at": moment,
     "closed_at": moment,
-    "channel": choice(CHANNELS),
-    "status": choice(STATUSES),
-    "payment_method": choice(METHODS),
-    "source": choice(SOURCES),
     "discount": amount,
     "tip": amount,
     "total": amount,
     "guest_count": count,
     "quantity": count,
     "unit_price": amount,
-    "voided": choice(YES_NO),
+    **{field: choice(field) for field in ACCEPTED},
 }
 
 
@@ -212,13 +233,40 @@ READERS: dict[str, Callable[[str], Any]] = {
 # --------------------------------------------------------------------------- #
 
 
-def _decode(content: bytes) -> str:
-    if content.startswith((b"\xff\xfe", b"\xfe\xff")):
-        return content.decode("utf-16")
-    try:
-        return content.decode("utf-8-sig")
-    except UnicodeDecodeError:
-        return content.decode("cp1254")  # what Excel writes on a Turkish Windows
+def _our_names(kind: str, names: list[str]) -> dict[str, list[str]]:
+    """Our columns that the file has under our names: usually one of each."""
+    found: dict[str, list[str]] = {}
+    for name in names:
+        ours = re.sub(r"[\s-]+", "_", re.sub(r" \(\d+\)$", "", name)).lower()
+        if ours in FILES[kind]["required"] + FILES[kind]["optional"]:
+            found.setdefault(ours, []).append(name)
+    return found
+
+
+def exact_columns(kind: str, names: list[str]) -> dict[str, str]:
+    """Our column -> the file's, without those that are there twice."""
+    return {ours: same[0] for ours, same in _our_names(kind, names).items() if len(same) == 1}
+
+
+@dataclass(eq=False)
+class Source:
+    """One file in one of the three boxes."""
+
+    kind: str
+    name: str
+    content: bytes
+    columns: dict[str, str] = field(default_factory=dict)  # ours -> the file's; none: by name
+    every: dict[str, str] = field(default_factory=dict)  # ours -> one value for all rows
+
+
+def sources(request: ImportRequest) -> list[Source]:
+    def source(kind: str, s: ImportSource) -> Source:
+        if s.file >= len(request.files):
+            raise Invalid(f"{kind}: there is no file {s.file}.")
+        file = request.files[s.file]
+        return Source(kind, file.name, file.content, s.columns, s.every)
+
+    return [source(kind, s) for kind in FILES for s in getattr(request, kind)]
 
 
 @dataclass
@@ -229,149 +277,274 @@ class Import:
     problem_count: int = 0
     warnings: list[str] = field(default_factory=list)
     ignored: dict[str, list[str]] = field(default_factory=dict)
-    columns: dict[str, set[str]] = field(default_factory=dict)
+    columns: dict[str, set[str]] = field(default_factory=lambda: {kind: set() for kind in FILES})
     menu: dict[str, dict[str, Any]] = field(default_factory=dict)  # by folded name
     orders: dict[str, dict[str, Any]] = field(default_factory=dict)  # by the file's order_id
     line_count: int = 0
+    words: dict[str, dict[str, Any]] = field(default_factory=dict)  # our column -> key -> value
 
-    def problem(self, file: str, row: int | None, column: str | None, message: str) -> None:
+    def problem(
+        self,
+        kind: str,
+        message: str,
+        file: str | None = None,
+        row: int | None = None,
+        column: str | None = None,
+        their_column: str | None = None,
+    ) -> None:
         self.problem_count += 1
         if len(self.problems) < MAX_PROBLEMS:
-            self.problems.append(ImportProblem(file=file, row=row, column=column, message=message))
+            self.problems.append(
+                ImportProblem(
+                    kind=kind,
+                    file=file,
+                    row=row,
+                    column=column,
+                    their_column=their_column if their_column != column else None,
+                    message=message,
+                )
+            )
 
-    def rows(self, file: str, content: bytes) -> Iterator[tuple[int, dict[str, Any] | None]]:
-        """(line in the file, values) per row; None for a row with an unreadable cell."""
-        try:
-            text = _decode(content)
-        except UnicodeDecodeError:
-            self.problem(file, None, None, "This is not a text file. Save it as CSV (UTF-8).")
-            return
-        if "\0" in text or text.startswith("PK\x03\x04"):
-            self.problem(file, None, None, "This is not a CSV file. Save it as CSV (UTF-8).")
-            return
-        first = text.split("\n", 1)[0]
-        delimiter = max(",;\t", key=first.count)
-        reader = csv.reader(io.StringIO(text, newline=""), delimiter=delimiter)
-        try:
-            header = [re.sub(r"[\s-]+", "_", h.strip()).lower() for h in next(reader, [])]
-            if not self._header(file, header):
-                return
-            known = FILES[file]["required"] + FILES[file]["optional"]
-            filled: Counter = Counter()
+    def set_words(self, words: dict[str, dict[str, str]]) -> None:
+        for column, meanings in words.items():
+            if column not in ACCEPTED:
+                raise Invalid(f"The words of {column} cannot be matched.")
+            named = _named(column) | ({"": None} if column == CAN_BE_EMPTY else {})
+            for word, value in meanings.items():
+                if value not in named:
+                    raise Invalid(f"'{value}' is not one of: {', '.join(_named(column))}.")
+                self.words.setdefault(column, {})[key(word)] = named[value]
+
+    def rows(self, kind: str, files: list[Source]) -> Iterator[tuple["Place", dict | None]]:
+        """(where it is, values) per row of all files; None for a row with an unreadable cell."""
+        if not files:
+            self.problem(kind, "There is no file.")
+        filled: Counter = Counter()
+        rows_with: Counter = Counter()
+        lacking: dict[str, list[str]] = {}
+        for source in files:
             total = 0
-            for cells in reader:
-                if not any(c.strip() for c in cells):
+            columns: dict[str, str] = {}
+            try:
+                names, cells_of = open_table(source.content)
+                columns = self._match(source, names)
+                if columns is None:
                     continue
-                total += 1
-                row, line = self._row(file, reader.line_num, header, cells, known), reader.line_num
-                if row:
-                    filled.update(k for k, v in row.items() if v is not None)
-                yield line, row
-        except csv.Error as exc:
-            self.problem(file, reader.line_num, None, f"The CSV cannot be read: {exc}.")
-            return
-        if not total:
-            self.problem(file, None, None, "The file has no rows.")
+                at = {ours: names.index(theirs) for ours, theirs in columns.items()}
+                every = {c: _named(c)[v] for c, v in source.every.items()}
+                for line, cells in cells_of:
+                    total += 1
+                    place = Place(source, line, columns)
+                    row = self._row(place, cells, len(names), at)
+                    if row:
+                        row.update(every)
+                        filled.update(k for k, v in row.items() if v is not None)
+                    yield place, row
+            except Unreadable as exc:
+                self.problem(kind, str(exc), source.name, exc.row)
+                continue
+            if not total:
+                self.problem(kind, "The file has no rows.", source.name)
+            rows_with.update(dict.fromkeys(columns, total))
+            for column in FILES[kind]["optional"]:
+                if column not in columns:
+                    lacking.setdefault(column, []).append(source.name)
         for column in ("payment_method", "staff", "customer", "source", "status", "closed_at"):
-            if column in header and column in known and filled[column] < total:
-                empty = total - filled[column]
+            if empty := rows_with[column] - filled[column]:
+                total = rows_with[column]
                 if column == "status":
                     self.warnings.append(f"{empty} of {total} orders have no status: read as paid.")
                 else:
                     self.warnings.append(f"{column} is empty in {empty} of {total} orders.")
+        for column, without in lacking.items():
+            if column in self.columns[kind]:
+                self.warnings.append(
+                    f"{column} is in some files but not in {', '.join(without)}. "
+                    + EMPTY_MEANS.get(column, "It is empty there.")
+                )
 
-    def _header(self, file: str, header: list[str]) -> bool:
-        required, optional = FILES[file]["required"], FILES[file]["optional"]
-        lost = [c for c in required if c not in header]
-        double = [c for c, n in Counter(header).items() if n > 1 and c in required + optional]
-        if lost:
+    def _match(self, source: Source, names: list[str]) -> dict[str, str] | None:
+        """Our column -> the file's, or None if the file cannot be used like this."""
+        kind = source.kind
+        required, known = FILES[kind]["required"], FILES[kind]["required"] + FILES[kind]["optional"]
+        for column, value in source.every.items():
+            if column != "channel" or value not in _named(column):
+                raise Invalid(f"{column} cannot be '{value}' for every row.")
+        before = self.problem_count
+        columns = source.columns
+        if not columns:
+            columns = exact_columns(kind, names)
+            double = [c for c, same in _our_names(kind, names).items() if len(same) > 1]
+            if double:
+                self.problem(kind, f"Columns named twice: {', '.join(double)}.", source.name, row=1)
+        if unknown := [c for c in columns if c not in known]:
+            raise Invalid(f"There is no column {', '.join(unknown)} to match.")
+        if gone := [c for c in columns.values() if not c or c not in names]:
+            self.problem(kind, f"The file has no column '{', '.join(gone)}'.", source.name, row=1)
+        for theirs, n in Counter(columns.values()).items():
+            if n > 1:
+                same = " and ".join(c for c in columns if columns[c] == theirs)
+                self.problem(kind, f"'{theirs}' is used for {same}.", source.name, row=1)
+        lost = [c for c in required if c not in columns and c not in source.every]
+        if lost and self.problem_count == before:
             self.problem(
-                file,
-                1,
-                None,
+                kind,
                 f"Missing columns: {', '.join(lost)}. The first row must hold the column names.",
+                source.name,
+                row=1,
             )
-        if double:
-            self.problem(file, 1, None, f"Columns named twice: {', '.join(double)}.")
-        self.ignored[file] = [h[:40] for h in header if h and h not in required + optional]
-        self.columns[file] = set(header) & set(required + optional)
-        return not lost and not double
+        ignored = self.ignored.setdefault(kind, [])
+        ignored += [n for n in names if n and n not in columns.values() and n not in ignored]
+        self.columns[kind] |= {*columns, *source.every}
+        return columns if self.problem_count == before else None
 
     def _row(
-        self, file: str, line: int, header: list[str], cells: list[str], known: list[str]
+        self, place: "Place", cells: list[str], width: int, at: dict[str, int]
     ) -> dict[str, Any] | None:
-        if len(cells) > len(header) and any(c.strip() for c in cells[len(header) :]):
-            self.problem(
-                file, line, None, "More values than columns. Put text with a separator in quotes."
-            )
+        kind = place.source.kind
+        if any(c.strip() for c in cells[width:]):
+            message = "More values than columns. Put text with a separator in quotes."
+            self.problem(kind, message, place.source.name, place.line)
             return None
-        raw = dict(zip(header, cells, strict=False))
-        row: dict[str, Any] = {}
+        row: dict[str, Any] = dict.fromkeys(FILES[kind]["required"] + FILES[kind]["optional"])
         good = True
-        for column in known:
-            text = (raw.get(column) or "").strip()
-            row[column] = None
+        for column, index in at.items():
+            text = cells[index].strip() if index < len(cells) else ""
             if not text:
-                if column in FILES[file]["required"]:
-                    self.problem(file, line, column, "Empty.")
+                if column in FILES[kind]["required"]:
+                    self.at(place, column, "Empty.")
                     good = False
+                continue
+            words_here = self.words.get(column)
+            if words_here and (word := key(text)) in words_here:
+                row[column] = words_here[word]
                 continue
             try:
                 row[column] = READERS.get(column, words)(text)
             except Unclear as exc:
-                self.problem(file, line, column, str(exc))
+                self.at(place, column, str(exc))
                 good = False
         return row if good else None
+
+    def at(self, place: "Place", column: str | None, message: str) -> None:
+        """A problem in one cell."""
+        theirs = place.columns.get(column) if column else None
+        self.problem(place.source.kind, message, place.source.name, place.line, column, theirs)
+
+    def in_two_files(
+        self, clashes: "Clashes", kind: str, one_is: str, many_are: str, then: str
+    ) -> None:
+        """The same thing in two files: one problem per pair, not one per row."""
+        for (one, other), (count, name, line, first_line) in clashes.items():
+            both = f"both {one.name} and {other.name}"
+            if one.name == other.name:
+                both = f"two files named {one.name}"
+            what = one_is if count == 1 else many_are.format(count)
+            rows = f"rows {first_line} and {line}"
+            self.problem(kind, f"{what} in {both}, e.g. {name} ({rows}). {then}")
+
+
+@dataclass(frozen=True)
+class Place:
+    source: Source
+    line: int
+    columns: dict[str, str]
+
+
+# (first file, second file) -> how many, and an example with its two lines
+Clashes = dict[tuple[Source, Source], tuple[int, str, int, int]]
+
+
+def _clash(clashes: Clashes, first: Place, second: Place, name: str) -> None:
+    pair = (first.source, second.source)
+    count, *example = clashes.get(pair, (0, name, second.line, first.line))
+    clashes[pair] = (count + 1, *example)
+
+
+TWICE = "Remove a file that covers the same days twice."
 
 
 def _fold(name: str) -> str:
     return name.casefold()
 
 
-def read(menu: bytes, orders: bytes, order_lines: bytes) -> Import:
+def read(files: list[Source], words: dict[str, dict[str, str]] | None = None) -> Import:
     data = Import()
+    data.set_words(words or {})
+
+    def rows(kind: str) -> Iterator[tuple[Place, dict | None]]:
+        return data.rows(kind, [f for f in files if f.kind == kind])
+
     bad_items: set[str] = set()
-    for line, row in data.rows("menu", menu):
+    clashes: Clashes = {}
+    for place, row in rows("menu"):
         if row is None:
             continue
-        if _fold(row["item"]) in data.menu:
-            data.problem("menu", line, "item", f"'{row['item']}' is in the menu twice.")
+        if known := data.menu.get(_fold(row["item"])):
+            if known["place"].source is place.source:
+                data.at(place, "item", f"'{row['item']}' is in the menu twice.")
+            else:
+                _clash(clashes, known["place"], place, row["item"])
             continue
-        data.menu[_fold(row["item"])] = row
+        data.menu[_fold(row["item"])] = {**row, "place": place}
+    data.in_two_files(
+        clashes, "menu", "1 menu item is", "{} menu items are", "Each item may be there once."
+    )
 
     menu_ok = data.problem_count == 0
     before = data.problem_count
-    for line, row in data.rows("orders", orders):
+    clashes = {}
+    for place, row in rows("orders"):
         if row is None:
             continue
-        if row["order_id"] in data.orders:
-            data.problem("orders", line, "order_id", f"'{row['order_id']}' is used twice.")
+        if known := data.orders.get(row["order_id"]):
+            if known["place"].source is place.source:
+                data.at(place, "order_id", f"'{row['order_id']}' is used twice.")
+            else:
+                _clash(clashes, known["place"], place, row["order_id"])
             continue
         if row["closed_at"] and row["closed_at"] < row["opened_at"]:
-            data.problem("orders", line, "closed_at", "Closed before it was opened.")
-        data.orders[row["order_id"]] = {**row, "row": line, "lines": []}
+            data.at(place, "closed_at", "Closed before it was opened.")
+        data.orders[row["order_id"]] = {**row, "place": place, "lines": []}
+    data.in_two_files(
+        clashes,
+        "orders",
+        "1 order number is",
+        "{} order numbers are",
+        f"{TWICE} If your POS starts its numbers again, for example every month, the files "
+        "cannot be joined.",
+    )
 
     # With an unreadable order every one of its lines would be a problem too.
     orders_ok = data.problem_count == before
-    for line, row in data.rows("order_lines", order_lines):
+    clashes = {}
+    lines_of: dict[str, Place] = {}  # the first line of each order
+    counted: set[tuple[str, Source]] = set()
+    for place, row in rows("order_lines"):
         data.line_count += 1
         if row is None:
             continue
+        first = lines_of.setdefault(row["order_id"], place)
+        if first.source is not place.source and (row["order_id"], place.source) not in counted:
+            counted.add((row["order_id"], place.source))
+            _clash(clashes, first, place, row["order_id"])
         item = data.menu.get(_fold(row["item"]))
         if item is None and menu_ok and _fold(row["item"]) not in bad_items:
             bad_items.add(_fold(row["item"]))
-            data.problem("order_lines", line, "item", f"'{row['item']}' is not in the menu file.")
+            data.at(place, "item", f"'{row['item']}' is not in the menu.")
         order = data.orders.get(row["order_id"])
         if order is None:
             if orders_ok:
-                data.problem(
-                    "order_lines",
-                    line,
-                    "order_id",
-                    f"'{row['order_id']}' is not in the orders file.",
-                )
+                data.at(place, "order_id", f"'{row['order_id']}' is not in the orders.")
             continue
         order["lines"].append(row)
+    data.in_two_files(
+        clashes,
+        "order_lines",
+        "The lines of 1 order are",
+        "The lines of {} orders are",
+        f"{TWICE} All lines of an order must be in one file.",
+    )
     if not data.problem_count:
         _add_up(data)
     return data
@@ -379,9 +552,9 @@ def read(menu: bytes, orders: bytes, order_lines: bytes) -> Import:
 
 def _add_up(data: Import) -> None:
     different = []
-    for key, order in data.orders.items():
+    for number, order in data.orders.items():
         if not order["lines"]:
-            data.problem("orders", order["row"], "order_id", f"'{key}' has no order lines.")
+            data.at(order["place"], "order_id", f"'{number}' has no order lines.")
             continue
         subtotal = sum(
             (x["unit_price"] * x["quantity"] for x in order["lines"] if not x["voided"]),
@@ -389,22 +562,17 @@ def _add_up(data: Import) -> None:
         )
         discount = order["discount"] or Decimal(0)
         if subtotal > MAX_AMOUNT:
-            data.problem("orders", order["row"], None, "The order's lines add up to too much.")
+            data.at(order["place"], None, "The order's lines add up to too much.")
         if discount > subtotal:
-            data.problem(
-                "orders",
-                order["row"],
-                "discount",
-                f"{discount} is more than the lines: {subtotal}.",
-            )
+            data.at(order["place"], "discount", f"{discount} is more than the lines: {subtotal}.")
         order["subtotal"], order["sum"] = subtotal, subtotal - discount
         if order["total"] is not None and abs(order["total"] - order["sum"]) > Decimal("0.05"):
-            different.append((key, order["total"], order["sum"]))
+            different.append((number, order["total"], order["sum"]))
     if different:
-        key, theirs, ours = different[0]
+        number, theirs, ours = different[0]
         data.warnings.append(
             f"{len(different)} of {len(data.orders)} orders have a total that differs from "
-            f"their lines minus the discount, e.g. order {key}: {theirs} in the file, {ours} "
+            f"their lines minus the discount, e.g. order {number}: {theirs} in the file, {ours} "
             "from the lines. The figure from the lines is used."
         )
 
@@ -447,9 +615,9 @@ def report(data: Import) -> ImportReport:
 
 def _order_ids(data: Import) -> dict[str, int] | None:
     """The file's own order numbers, if all of them can be kept."""
-    if not all(re.fullmatch(r"\d{1,16}", key, flags=re.ASCII) for key in data.orders):
+    if not all(re.fullmatch(r"\d{1,16}", k, flags=re.ASCII) for k in data.orders):
         return None
-    ids = {key: int(key) for key in data.orders}
+    ids = {k: int(k) for k in data.orders}
     return (
         ids
         if len({*ids.values()}) == len(ids) and 0 < min(ids.values()) and max(ids.values()) < MAX_ID
@@ -465,7 +633,7 @@ def save(data: Import, engine: Engine) -> None:
     """Write a checked import to an empty database."""
     create_db_and_tables(engine)
     by_time = sorted(data.orders.items(), key=lambda kv: kv[1]["opened_at"])
-    ids = _order_ids(data) or _numbered(key for key, _ in by_time)
+    ids = _order_ids(data) or _numbered(k for k, _ in by_time)
 
     # One person written "anna" and "Anna" is one person: the first spelling is shown.
     people: dict[str, dict[str, tuple[str, datetime]]] = {"staff": {}, "customer": {}, "table": {}}
@@ -485,11 +653,11 @@ def save(data: Import, engine: Engine) -> None:
     items = _numbered(data.menu)
 
     order_rows, line_rows, payment_rows = [], [], []
-    for key, order in by_time:
+    for k, order in by_time:
         cancelled = order["status"] == m.OrderStatus.cancelled
         order_rows.append(
             {
-                "id": ids[key],
+                "id": ids[k],
                 "table_id": ref("table", order),
                 "staff_id": ref("staff", order),
                 "user_id": ref("customer", order),
@@ -509,7 +677,7 @@ def save(data: Import, engine: Engine) -> None:
         for line in order["lines"]:
             line_rows.append(
                 {
-                    "order_id": ids[key],
+                    "order_id": ids[k],
                     "menu_item_id": items[_fold(line["item"])],
                     "quantity": line["quantity"],
                     "unit_price": line["unit_price"],
@@ -523,7 +691,7 @@ def save(data: Import, engine: Engine) -> None:
         if order["payment_method"] and not cancelled:
             payment_rows.append(
                 {
-                    "order_id": ids[key],
+                    "order_id": ids[k],
                     "method": order["payment_method"],
                     "amount": order["sum"],
                     "paid_at": order["closed_at"] or order["opened_at"],
@@ -536,13 +704,13 @@ def save(data: Import, engine: Engine) -> None:
             m.MenuItem,
             [
                 {
-                    "id": items[key],
+                    "id": items[k],
                     "category_id": categories[_fold(item["category"])],
                     "name": item["item"],
                     "price": item["price"],
                     "is_active": item["active"] is not False,
                 }
-                for key, item in data.menu.items()
+                for k, item in data.menu.items()
             ],
         ),
         (

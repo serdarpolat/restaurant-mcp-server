@@ -27,12 +27,20 @@ ORDERS = "order_id,opened_at,channel\n1,2026-01-05 12:00,dine_in\n2,2026-01-06 1
 LINES = "order_id,item,quantity,unit_price\n1,Tea,2,20\n1,Soup,1,80\n2,Soup,3,80\n"
 
 
-def pack(menu=MENU, orders=ORDERS, order_lines=LINES) -> dict[str, str]:
-    files = {"menu": menu, "orders": orders, "order_lines": order_lines}
-    return {
-        name: base64.b64encode(f if isinstance(f, bytes) else f.encode()).decode()
-        for name, f in files.items()
-    }
+def encoded(file: str | bytes) -> str:
+    return base64.b64encode(file if isinstance(file, bytes) else file.encode()).decode()
+
+
+def pack(menu=MENU, orders=ORDERS, order_lines=LINES, words=None, **how) -> dict:
+    """The request for these files. A kind takes one file, or a dict of files by name.
+    `how`: per file name, the columns and the values for every row."""
+    body: dict = {"files": [], "words": words or {}}
+    for kind, given in (("menu", menu), ("orders", orders), ("order_lines", order_lines)):
+        body[kind] = []
+        for name, file in (given if isinstance(given, dict) else {f"{kind}.csv": given}).items():
+            body[kind].append({"file": len(body["files"]), **how.get(name.split(".")[0], {})})
+            body["files"].append({"name": name, "content": encoded(file)})
+    return body
 
 
 def send(client, check=False, **files) -> dict:
@@ -44,7 +52,7 @@ def send(client, check=False, **files) -> dict:
 def problems(client, **files) -> list[tuple]:
     report = send(client, check=True, **files)
     assert not report["ok"]
-    return [(p["file"], p["row"], p["column"]) for p in report["problems"]]
+    return [(p["kind"], p["row"], p["column"]) for p in report["problems"]]
 
 
 @pytest.mark.parametrize(
@@ -338,3 +346,254 @@ async def test_the_web_app_checks_and_imports(pos_api):
             "/api/data/import", content=raw, headers={"Content-Type": "text/plain"}
         )
         assert foreign.status_code == 422
+        look = await http.post(
+            "/api/data/import/look", json={"kind": "menu", "content": encoded(MENU)}
+        )
+        assert look.json()["rows"] == 2
+
+
+# --------------------------------------------------------------------------- #
+# Files of another POS
+# --------------------------------------------------------------------------- #
+
+THEIR_ORDERS = (
+    "Check No;Open Time;Order Type;Payment;Server;Amount\n"
+    "1;05.01.2026 12:00;Table;VISA;Ann;120\n"
+    "2;06.01.2026 19:30;To Go;Barter;Bob;240\n"
+    "3;06.01.2026 20:30;TO-GO;CASH;Bob;80\n"
+)
+THEIR_LINES = "Check No,Product,Qty,Price,Line Amount\n1,Tea,2,20,40\n1,Soup,1,80,80\n"
+THEIR_LINES += "2,Soup,3,80,240\n3,Soup,1,80,80\n"
+ORDER_COLUMNS = {
+    "order_id": "Check No",
+    "opened_at": "Open Time",
+    "channel": "Order Type",
+    "payment_method": "Payment",
+    "staff": "Server",
+}
+LINE_COLUMNS = {
+    "order_id": "Check No",
+    "item": "Product",
+    "quantity": "Qty",
+    "unit_price": "Price",
+}
+
+
+def look(client, kind: str, file: str | bytes) -> dict:
+    answer = client.post("/data/import/look", json={"kind": kind, "content": encoded(file)})
+    assert answer.status_code == 200, answer.text
+    return answer.json()
+
+
+def test_the_columns_of_another_pos_are_proposed(client):
+    seen = look(client, "orders", THEIR_ORDERS)
+    assert seen["rows"] == 3 and not seen["error"] and not seen["our_names"]
+    assert seen["matches"] == ORDER_COLUMNS
+    columns = {c["name"]: c for c in seen["columns"]}
+    assert columns["Open Time"]["examples"][0] == "05.01.2026 12:00"
+    words = {w["text"]: (w["count"], w["unknown"]) for w in columns["Order Type"]["words"]}
+    assert words["To Go"][0] == 2 and words["To Go"][1]["channel"] == "pickup"
+    assert words["Table"][1]["channel"] == "dine_in"
+    paid = {w["text"]: w["unknown"] for w in columns["Payment"]["words"]}
+    assert "payment_method" not in paid["CASH"]  # known, nothing to ask
+    assert paid["VISA"]["payment_method"] == "credit_card"
+    assert paid["Barter"]["payment_method"] is None
+    # "Price" could be for the whole line: the owner has to say so.
+    assert look(client, "order_lines", THEIR_LINES)["matches"] == {
+        k: v for k, v in LINE_COLUMNS.items() if k != "unit_price"
+    }
+
+
+def test_turkish_columns_are_proposed(client):
+    menu = "ÜRÜN ADI;KATEGORİ;SATIŞ FİYATI\nÇay;İçecek;20\n".encode("cp1254")
+    assert look(client, "menu", menu)["matches"] == {
+        "item": "ÜRÜN ADI",
+        "category": "KATEGORİ",
+        "price": "SATIŞ FİYATI",
+    }
+    orders = "Adisyon No;Açılış Saati;Sipariş Tipi;Ödeme Türü\n1;05.01.2026 12:00;GEL AL;NAKİT\n"
+    seen = look(client, "orders", orders)
+    assert set(seen["matches"]) == {"order_id", "opened_at", "channel", "payment_method"}
+    meanings = [w["unknown"] for c in seen["columns"][2:] for w in c["words"]]
+    assert meanings[0]["channel"] == "pickup" and meanings[1]["payment_method"] == "cash"
+
+
+def test_our_own_names_are_taken_at_their_word(client):
+    seen = look(
+        client, "orders", ORDERS.replace("channel", "Channel,Server").replace("in\n", "in,A\n")
+    )
+    assert seen["matches"] == {
+        "order_id": "order_id",
+        "opened_at": "opened_at",
+        "channel": "Channel",
+    }
+    for kind in importer.FILES:
+        example = look(client, kind, (EXAMPLES / f"{kind}.csv").read_bytes())
+        assert example["our_names"] and set(example["matches"]) == {
+            f["name"] for f in example["fields"]
+        }
+        for ours, theirs in example["matches"].items():
+            words = next(c["words"] for c in example["columns"] if c["name"] == theirs)
+            assert not [w for w in words if ours in w["unknown"]]
+
+
+def test_two_columns_with_one_name_can_be_told_apart(client):
+    menu = "Name,Name,Category,Price\nT1,Tea,Drinks,20\nS1,Soup,Starters,80\n"
+    seen = look(client, "menu", menu)
+    assert [c["name"] for c in seen["columns"]] == ["Name", "Name (2)", "Category", "Price"]
+    columns = {"item": "Name (2)", "category": "Category", "price": "Price"}
+    body = pack(menu={"m.csv": menu}, m={"columns": columns})
+    assert client.post("/data/import", params={"check": True}, json=body).json()["ok"]
+    assert look(client, "menu", "item,Item,category,price\n")["matches"].get("item") is None
+
+
+@pytest.mark.parametrize("file", [b"", b"PK\x03\x04\x00\x00", b"\n"])
+def test_a_file_without_a_table(client, file):
+    seen = look(client, "menu", file)
+    assert seen["error"] and not seen["columns"] and seen["fields"]
+
+
+def test_a_column_with_many_words_is_not_offered_for_matching(client):
+    orders = "Check No,Order Type\n" + "".join(f"{n},type {n}\n" for n in range(500))
+    assert [c["words"] for c in look(client, "orders", orders)["columns"]] == [None, None]
+
+
+def channels(client) -> dict[str, int]:
+    days = {"date_from": "2026-01-01", "date_to": "2026-01-31"}
+    rows = client.get("/analytics/overview", params=days).json()["by_channel"]
+    return {r["channel"]: r["orders"] for r in rows}
+
+
+def matched(**more) -> dict:
+    words = {"channel": {"Table": "dine_in", "to go": "pickup"}}
+    words["payment_method"] = {"VISA": "credit_card", "Barter": ""}
+    return {
+        "orders": THEIR_ORDERS,
+        "order_lines": THEIR_LINES,
+        "words": words,
+        **more,
+    }
+
+
+def test_matched_files_are_imported(client):
+    body = pack(**matched())
+    body["orders"][0]["columns"], body["order_lines"][0]["columns"] = ORDER_COLUMNS, LINE_COLUMNS
+    report = client.post("/data/import", params={"check": False}, json=body).json()
+    assert report["ok"], report["problems"]
+    assert report["revenue"] == 440
+    assert report["ignored_columns"] == {"orders": ["Amount"], "order_lines": ["Line Amount"]}
+    assert "payment_method is empty in 1 of 3 orders." in report["warnings"]
+    assert channels(client) == {"dineIn": 1, "pickup": 2}
+
+
+def test_a_word_nobody_explained_is_a_problem(client):
+    body = pack(**matched(words={"channel": {"Table": "dine_in"}}))
+    body["orders"][0]["columns"], body["order_lines"][0]["columns"] = ORDER_COLUMNS, LINE_COLUMNS
+    report = client.post("/data/import", json=body).json()
+    first = report["problems"][0]
+    assert first["message"].startswith("'VISA' is not one of: cash, credit_card")
+    assert (first["file"], first["row"]) == ("orders.csv", 2)
+    assert (first["column"], first["their_column"]) == ("payment_method", "Payment")
+
+
+def test_one_channel_for_all_orders(client):
+    orders = {"o.csv": "order_id,opened_at\n1,2026-01-05 12:00\n2,2026-01-06 19:30\n"}
+    how = {"every": {"channel": "delivery"}, "columns": {c: c for c in ("order_id", "opened_at")}}
+    assert send(client, orders=orders, o=how)["ok"]
+    assert channels(client) == {"delivery": 2}
+
+
+@pytest.mark.parametrize(
+    ("columns", "said"),
+    [
+        ({"item": "item", "category": "Group", "price": "price"}, "no column 'Group'"),
+        ({"item": "item", "category": "item", "price": "price"}, "used for item and category"),
+        ({"item": "item", "category": "category"}, "Missing columns: price"),
+    ],
+)
+def test_a_wrong_match_is_a_problem(client, columns, said):
+    report = send(client, menu={"m.csv": MENU}, m={"columns": columns})
+    assert not report["ok"] and said in report["problems"][0]["message"]
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"words": {"channel": {"x": "drone"}}},
+        {"words": {"staff": {"x": "y"}}},
+        {"words": {"channel": {"x": ""}}},
+        {"menu": [{"file": 9}]},
+        {"menu": [{"file": 0, "columns": {"colour": "item"}}]},
+        {"orders": [{"file": 1, "every": {"status": "paid"}}]},
+    ],
+)
+def test_a_request_that_makes_no_sense_is_refused(client, change):
+    assert client.post("/data/import", json={**pack(), **change}).status_code in (400, 422)
+
+
+# --------------------------------------------------------------------------- #
+# Several files of one kind
+# --------------------------------------------------------------------------- #
+
+FEBRUARY = "opened_at,order_id,channel,staff\n2026-02-05 12:00,3,pickup,Ann\n"
+FEBRUARY_LINES = "order_id,item,quantity,unit_price\n3,Tea,1,20\n"
+
+
+def test_files_are_joined(client):
+    report = send(
+        client,
+        orders={"jan.csv": ORDERS, "feb.csv": FEBRUARY},
+        order_lines={"jan.csv": LINES, "feb.csv": FEBRUARY_LINES},
+    )
+    assert report["ok"], report["problems"]
+    assert (report["orders"], report["order_lines"], report["revenue"]) == (3, 4, 380)
+    assert "staff is in some files but not in jan.csv. It is empty there." in report["warnings"]
+    assert not [w for w in report["warnings"] if "staff is empty in" in w]
+
+
+def test_a_missing_discount_column_is_not_read_as_zero_in_silence(client):
+    more = FEBRUARY.replace("staff", "discount").replace("Ann", "5")
+    report = send(
+        client,
+        orders={"jan.csv": ORDERS, "feb.csv": more},
+        order_lines={"jan.csv": LINES, "feb.csv": FEBRUARY_LINES},
+    )
+    assert report["ok"] and "no discount" in " ".join(report["warnings"])
+
+
+def test_an_order_in_two_files_stops_the_import(client):
+    before = client.get("/data").json()
+    report = send(
+        client,
+        orders={"jan.csv": ORDERS, "again.csv": ORDERS},
+        order_lines={"jan.csv": LINES, "again.csv": LINES},
+    )
+    assert not report["ok"] and report["problem_count"] == 2
+    assert client.get("/data").json() == before
+    orders, lines = (p["message"] for p in report["problems"])
+    assert "2 order numbers are in both jan.csv and again.csv, e.g. 1 (rows 2 and 2)" in orders
+    assert "The lines of 2 orders are in both jan.csv and again.csv" in lines
+
+
+def test_an_item_in_two_menus_stops_the_import(client):
+    report = send(client, menu={"a.csv": MENU, "b.csv": "item,category,price\nTEA,Hot,30\n"})
+    assert "1 menu item is in both a.csv and b.csv" in report["problems"][0]["message"]
+
+
+def test_a_problem_names_its_file(client):
+    bad = FEBRUARY.replace("pickup", "drone")
+    report = send(client, orders={"jan.csv": ORDERS, "feb.csv": bad})
+    problem = report["problems"][0]
+    assert (problem["file"], problem["row"], problem["column"]) == ("feb.csv", 2, "channel")
+
+
+def test_a_kind_without_files_is_a_problem(client):
+    assert problems(client, menu={})[0] == ("menu", None, None)
+
+
+async def test_the_web_app_limits_the_size(pos_api, monkeypatch):
+    monkeypatch.setattr("pos_web.app.MAX_TOTAL", 10)
+    transport = httpx.ASGITransport(app=create_app())
+    async with httpx.AsyncClient(transport=transport, base_url="http://localhost") as http:
+        answer = await http.post("/api/data/import/check", json=pack())
+        assert answer.status_code == 422 and "144 MB" in answer.json()["detail"]

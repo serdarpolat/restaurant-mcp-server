@@ -235,7 +235,7 @@ server. With a model in LM Studio, the default, nothing leaves your computer.
 - API keys are stored unencrypted in `~/.restaurant-mcp-server/providers.json`. They are never
   sent back to the page, and a saved key is dropped when you change the provider's address.
 - `POS_WEB_LLM_URL` sets the address of the first provider, before you have changed any.
-- **Your own data:** upload your menu and orders as CSV files, see [below](#your-own-data).
+- **Your own data:** upload your menu and orders as CSV files, whatever their columns are called, see [below](#your-own-data).
 - **Data page:** see what the database holds, replace it with new demo data (30 days to a
   year), and choose whether old demo data is replaced on start. Replacing deletes everything,
   including orders you made in the chat; the page asks first.
@@ -254,12 +254,15 @@ server. With a model in LM Studio, the default, nothing leaves your computer.
 
 The Data page of the web chat replaces the demo data with your own menu and orders:
 
-1. Export three CSV files from your POS, with the column names below in the first row
-   ([examples](web/public/examples)).
-2. Under "Use your own data", drop each file on its box (Menu, Orders, Order lines) or click the
-   box to choose it. A box turns green when it has a file.
-3. Click **Check the files** and compare the number of orders and the paid sales with your POS.
-4. Click **Delete and use my data**. Until then nothing has changed.
+1. Export your menu, orders and order lines from your POS as CSV files, with the column names in
+   the first row ([examples](web/public/examples)).
+2. Under "Use your own data", drop the files on their boxes (Menu, Orders, Order lines) or click a
+   box to choose them. A box takes several files, for example one per month.
+3. If your POS uses other column names or words, "Match your columns" opens below. Likely matches are
+   filled in, with examples from your file next to them: check each one and choose the missing ones.
+   A box is yellow until nothing is missing. Files with the names below skip this step.
+4. Click **Check the files** and compare the number of orders and the paid sales with your POS.
+5. Click **Delete and use my data**. Until then nothing has changed.
 
 | File | Required | Optional |
 |---|---|---|
@@ -269,10 +272,18 @@ The Data page of the web chat replaces the demo data with your own menu and orde
 
 - `payment_method`: `cash`, `credit_card`, `meal_voucher`, `apple_pay` or `google_pay`. `source`:
   `in_store`, `phone`, `website`, `mobile_app`, `yemeksepeti`, `getir` or `trendyol`.
+- **Other words:** if your POS writes "To Go" or "VISA", say once what each word means; it counts for
+  all files of the box. A payment word that fits nothing can be left empty. If no column says how an
+  order was sold, choose one channel for all orders.
+- **Several files in one box** are joined. Files with different columns are matched separately. If
+  an optional column is missing from some of them, the check says so. An order that is in two files
+  is refused, and so are its lines: the check names the files, and nothing is saved. A POS that
+  starts its order numbers again every month therefore cannot be joined yet:
+  only one of those months can be in use.
 - Times are the restaurant's local time: `2026-12-22 19:30` or `22.12.2026 19:30`. Comma or
   semicolon files, decimal commas and files saved by Excel on Windows work.
-- The files are checked first. Every problem is listed with its row and column, and nothing
-  is saved until there is none. Values that can be read in two ways (`1,234`, `03/04/2026`)
+- The files are checked first. Every problem is listed with its file, row and column, and
+  nothing is saved until there is none. Values that can be read in two ways (`1,234`, `03/04/2026`)
   are refused rather than guessed.
 - Everything in the database is replaced, there is no merging: upload the full period again
   to add newer orders. Imported data is never refreshed automatically.

@@ -1,0 +1,208 @@
+"""What a file from another POS probably means: which of its columns are ours, and which of
+its words. These are proposals for the owner, who sees them next to examples from the file;
+only `importer` decides what is read. What is not clear is left open, not guessed.
+"""
+
+from collections import Counter
+
+from pos_api.schemas import FileColumn, FileField, FileLook, FileWord
+from pos_api.services.importer import ACCEPTED, FILES, choices, exact_columns
+from pos_api.services.tables import Unreadable, key, open_table
+
+MAX_WORDS = 40  # a column with more different words is not a channel or a payment method
+MAX_SPELLINGS = 400
+EXAMPLES = 3
+
+# Names other POS programs use, in English and Turkish, the surest first. A plain "price" or
+# "amount" of an order line is not here: it can be for one or for the whole line.
+_ORDER_ID = (
+    "order id, order no, order number, order, check no, check number, check id, check, bill no, "
+    "bill number, receipt no, receipt number, ticket no, ticket number, ticket id, invoice no, "
+    "transaction id, adisyon no, adisyon numarası, adisyon, sipariş no, sipariş numarası, fiş no"
+)
+_ITEM = (
+    "item name, product name, menu item, dish, dish name, product, name, article, "
+    "ürün adı, ürün, yemek, yemek adı, stok adı"
+)
+COLUMNS: dict[str, dict[str, str]] = {
+    "menu": {
+        "item": _ITEM,
+        "category": "category name, menu category, product category, group, group name, "
+        "product group, menu group, section, kategori, kategori adı, grup, ürün grubu, ürün grup",
+        "price": "sale price, sales price, selling price, unit price, list price, menu price, "
+        "fiyat, fiyatı, satış fiyatı, birim fiyat, liste fiyatı",
+        "active": "is active, enabled, available, on sale, aktif, aktif mi, satışta",
+    },
+    "orders": {
+        "order_id": _ORDER_ID,
+        "opened_at": "open time, opened, opening time, open date, order time, order date, "
+        "order datetime, created at, created, date time, date, açılış, açılış zamanı, "
+        "açılış saati, açılış tarihi, sipariş tarihi, sipariş zamanı, tarih saat, tarih",
+        "channel": "order type, service type, sales channel, dining option, order channel, "
+        "sipariş tipi, sipariş türü, servis tipi, satış kanalı, kanal",
+        "status": "order status, check status, state, durum, durumu, sipariş durumu",
+        "closed_at": "close time, closed, closing time, close date, paid at, payment time, "
+        "kapanış, kapanış zamanı, kapanış saati, kapanış tarihi",
+        "table": "table no, table number, table name, masa, masa no, masa adı",
+        "staff": "server, waiter, server name, waiter name, staff name, employee, employee name, "
+        "garson, garson adı, personel, çalışan",
+        "customer": "customer id, customer no, customer name, guest name, client, müşteri, "
+        "müşteri no, müşteri adı",
+        "payment_method": "payment, payment type, tender, tender type, pay type, paid by, "
+        "ödeme, ödeme tipi, ödeme türü, ödeme şekli, ödeme yöntemi",
+        "source": "order source, platform, kaynak, sipariş kaynağı",
+        "discount": "discount amount, discount total, total discount, indirim, indirim tutarı, "
+        "iskonto, iskonto tutarı",
+        "discount_reason": "discount name, reason for discount, indirim nedeni, indirim sebebi",
+        "tip": "tips, tip amount, gratuity, bahşiş",
+        "guest_count": "guests, covers, number of guests, party size, pax, kişi sayısı, "
+        "misafir sayısı, kuver",
+        "total": "order total, grand total, total amount, check total, bill total, toplam, "
+        "genel toplam, toplam tutar",
+    },
+    "order_lines": {
+        "order_id": _ORDER_ID,
+        "item": _ITEM,
+        "quantity": "qty, count, units, item quantity, adet, miktar",
+        "unit_price": "price per unit, price each, item price, birim fiyat, birim fiyatı",
+        "options": "modifiers, modifier, extras, seçenekler, seçenek, ekstralar",
+        "voided": "void, is void, is voided, iptal, iptal mi",
+        "void_reason": "reason for void, iptal nedeni, iptal sebebi",
+    },
+}
+WORDS: dict[str, dict[str, str]] = {
+    "channel": {
+        "dine_in": "table, table service, eat in, for here, in house, restaurant, masa, salon, "
+        "masa servisi, içeride",
+        "pickup": "to go, take out, take away, carry out, collection, pick up, gel al, paket al, "
+        "al götür",
+        "delivery": "home delivery, courier, kurye, paket servis, eve teslim, teslimat",
+    },
+    "status": {
+        "paid": "closed, completed, complete, settled, ödendi, kapalı, kapandı, tamamlandı",
+        "cancelled": "void, voided, iptal, iptal edildi",
+    },
+    "payment_method": {
+        "cash": "nakit",
+        "credit_card": "visa, mastercard, master card, amex, american express, bank card, "
+        "kredi kartı, banka kartı, kart, troy",
+        "meal_voucher": "meal card, voucher, sodexo, pluxee, multinet, edenred, ticket restaurant, "
+        "setcard, metropol, metropolcard, yemek kartı, yemek çeki",
+    },
+    "source": {
+        "in_store": "restaurant, pos, restoran, salon",
+        "phone": "telephone, call, telefon",
+        "website": "web, web site, online, internet",
+        "mobile_app": "app, mobile, mobil, uygulama, mobil uygulama",
+        "yemeksepeti": "yemek sepeti",
+        "getir": "getir yemek",
+        "trendyol": "trendyol yemek, trendyol go",
+    },
+    "active": {"yes": "y, active, evet, aktif, var", "no": "n, inactive, passive, hayır, pasif"},
+    "voided": {"yes": "y, void, voided, evet, iptal", "no": "n, hayır"},
+}
+
+
+def _keys(names: str) -> list[str]:
+    return [key(n) for n in names.split(",")]
+
+
+_COLUMN_KEYS = {
+    kind: {ours: [key(ours), *_keys(names)] for ours, names in columns.items()}
+    for kind, columns in COLUMNS.items()
+}
+_WORD_VALUES = {
+    field: {word: value for value, names in values.items() for word in _keys(names)}
+    for field, values in WORDS.items()
+}
+
+
+def _has_required(kind: str, columns: dict[str, str]) -> bool:
+    return all(c in columns for c in FILES[kind]["required"])
+
+
+def _proposals(kind: str, names: list[str]) -> dict[str, str]:
+    """Our column -> the file's column. A file with our own names is taken at its word."""
+    found = exact_columns(kind, names)
+    if _has_required(kind, found):
+        return found
+    by_key: dict[str, list[str]] = {}
+    for name in names:
+        if name and name not in found.values():
+            by_key.setdefault(key(name), []).append(name)
+    for ours, keys in _COLUMN_KEYS[kind].items():
+        if ours in found:
+            continue
+        for wanted in keys:
+            if same := by_key.pop(wanted, None):
+                if len(same) == 1:
+                    found[ours] = same[0]
+                break  # two columns with this name: the owner has to choose
+    return found
+
+
+def look(kind: str, content: bytes) -> FileLook:
+    """The columns of one file with examples, and how they probably match ours."""
+    fields = [
+        FileField(name=c, required=c in FILES[kind]["required"], choices=choices(c))
+        for c in FILES[kind]["required"] + FILES[kind]["optional"]
+    ]
+    try:
+        names, rows = open_table(content)
+        examples: list[list[str]] = [[] for _ in names]
+        spellings: list[Counter[str] | None] = [Counter() for _ in names]
+        total = 0
+        for _, cells in rows:
+            total += 1
+            for i, cell in enumerate(cells[: len(names)]):
+                text = " ".join(cell.split())
+                if not text:
+                    continue
+                if len(examples[i]) < EXAMPLES and text[:60] not in examples[i]:
+                    examples[i].append(text[:60])
+                if (seen := spellings[i]) is not None:
+                    seen[text] += 1
+                    if len(seen) > MAX_SPELLINGS:
+                        spellings[i] = None
+    except Unreadable as exc:
+        return FileLook(
+            error=str(exc), rows=0, fields=fields, columns=[], matches={}, our_names=False
+        )
+    if not any(names):
+        return FileLook(
+            error="The first row must hold the column names.",
+            rows=0,
+            fields=fields,
+            columns=[],
+            matches={},
+            our_names=False,
+        )
+    with_choices = [f.name for f in fields if f.choices]
+    return FileLook(
+        error=None,
+        rows=total,
+        fields=fields,
+        columns=[
+            FileColumn(name=name, examples=examples[i], words=_words(spellings[i], with_choices))
+            for i, name in enumerate(names)
+            if name
+        ],
+        matches=_proposals(kind, names),
+        our_names=_has_required(kind, exact_columns(kind, names)),
+    )
+
+
+def _words(spellings: Counter[str] | None, fields: list[str]) -> list[FileWord] | None:
+    if spellings is None:
+        return None
+    words: dict[str, FileWord] = {}
+    for text, count in spellings.items():
+        word = words.setdefault(key(text), FileWord(key=key(text), text=text, count=0, unknown={}))
+        word.count += count
+    if len(words) > MAX_WORDS:
+        return None
+    for word in words.values():
+        word.unknown = {
+            f: _WORD_VALUES[f].get(word.key) for f in fields if word.key not in ACCEPTED[f]
+        }
+    return sorted(words.values(), key=lambda w: -w.count)

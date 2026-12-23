@@ -361,18 +361,73 @@ class DataStatus(BaseModel):
     auto_refresh_locked: bool  # turned off by POS_DEMO_REFRESH=0
 
 
-class ImportFiles(BaseModel):
-    """The three CSV files, base64-encoded: their text encoding is found out here."""
+ImportKind = Literal["menu", "orders", "order_lines"]
 
-    menu: Base64Bytes
-    orders: Base64Bytes
-    order_lines: Base64Bytes
+
+class ImportFile(BaseModel):
+    name: str = Field(max_length=200)
+    content: Base64Bytes  # as it is: the text encoding is found out here
+
+
+class ImportSource(BaseModel):
+    """How to read one of the files. Without `columns` it must use our column names."""
+
+    file: int = Field(ge=0)  # its place in `files`
+    columns: dict[str, str] = {}  # our column -> the file's column
+    every: dict[str, str] = {}  # our column -> the value of all rows, e.g. channel: pickup
+
+
+class ImportRequest(BaseModel):
+    files: list[ImportFile]
+    menu: list[ImportSource]
+    orders: list[ImportSource]
+    order_lines: list[ImportSource]
+    # Our column -> the files' word -> our value, for all files.
+    words: dict[str, dict[str, str]] = {}
+
+
+class LookRequest(BaseModel):
+    kind: ImportKind
+    content: Base64Bytes
+
+
+class FileField(BaseModel):
+    """One of our columns."""
+
+    name: str
+    required: bool
+    choices: list[str] | None  # the only values it takes
+
+
+class FileWord(BaseModel):
+    key: str  # the same for "To Go" and "TO-GO"
+    text: str
+    count: int
+    # Our columns that do not know the word -> what it probably means there.
+    unknown: dict[str, str | None]
+
+
+class FileColumn(BaseModel):
+    name: str
+    examples: list[str]
+    words: list[FileWord] | None  # None: too many different ones
+
+
+class FileLook(BaseModel):
+    error: str | None
+    rows: int
+    fields: list[FileField]
+    columns: list[FileColumn]
+    matches: dict[str, str]  # our column -> the file's, as proposed
+    our_names: bool  # the file has all required columns under our names
 
 
 class ImportProblem(BaseModel):
-    file: str
+    kind: ImportKind
+    file: str | None
     row: int | None  # line in the file, the header is 1
-    column: str | None
+    column: str | None  # our name
+    their_column: str | None  # the file's name, if it is another one
     message: str
 
 

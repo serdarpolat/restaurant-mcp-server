@@ -17,7 +17,7 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from pos_mcp import api as pos
@@ -38,6 +38,8 @@ from pos_web.providers import (
 STATIC = Path(__file__).parent / "static"
 MAX_CONVERSATIONS = 50
 MAX_FILE = 64 * 1024 * 1024  # base64 characters: 48 MB, years of order lines
+MAX_TOTAL = 3 * MAX_FILE
+MAX_FILES = 100
 
 # The model the evals measure this server with: the default when the model server has it.
 RECOMMENDED_MODEL = "magistral-small-2509"
@@ -54,12 +56,31 @@ class DataRequest(BaseModel):
     days: int = Field(ge=7, le=365)
 
 
-class ImportRequest(BaseModel):
-    """CSV files in base64; the POS API reads them."""
+class ImportFile(BaseModel):
+    name: str = Field(max_length=200)
+    content: str = Field(max_length=MAX_FILE)
 
-    menu: str = Field(max_length=MAX_FILE)
-    orders: str = Field(max_length=MAX_FILE)
-    order_lines: str = Field(max_length=MAX_FILE)
+
+class ImportRequest(BaseModel):
+    """Files in base64 and how to read them; the POS API does it."""
+
+    files: list[ImportFile] = Field(max_length=MAX_FILES)
+    menu: list[dict]
+    orders: list[dict]
+    order_lines: list[dict]
+    words: dict[str, dict[str, str]] = {}
+
+    @field_validator("files")
+    @classmethod
+    def not_too_much(cls, files: list[ImportFile]) -> list[ImportFile]:
+        if sum(len(f.content) for f in files) > MAX_TOTAL:
+            raise ValueError("The files are larger than 144 MB together.")
+        return files
+
+
+class LookRequest(BaseModel):
+    kind: str
+    content: str = Field(max_length=MAX_FILE)
 
 
 class AutoRefresh(BaseModel):
@@ -218,6 +239,10 @@ def create_app(
     async def regenerate_data(request: DataRequest) -> dict:
         """Delete everything and make new demo data. The page asks the user first."""
         return await replace("/data/regenerate", request.model_dump())
+
+    @app.post("/api/data/import/look")
+    async def look_at_file(request: LookRequest) -> dict:
+        return await _pos("POST", "/data/import/look", request.model_dump())
 
     @app.post("/api/data/import/check")
     async def check_import(request: ImportRequest) -> dict:

@@ -2,6 +2,7 @@
  * while the user is somewhere else. */
 import { ref } from 'vue'
 import { call, messageOf } from './api'
+import type { How, Look } from './matching'
 
 export type DataStatus = {
   tables: { name: string; rows: number }[]
@@ -43,22 +44,29 @@ export async function makeNewData(days: number) {
 export type FileKind = 'menu' | 'orders' | 'order_lines'
 
 export const FILES: { kind: FileKind; label: string; hint: string }[] = [
-  { kind: 'menu', label: 'Menu', hint: 'One row per item: item, category, price.' },
+  { kind: 'menu', label: 'Menu', hint: 'One row per item: its name, category and price.' },
   {
     kind: 'orders',
     label: 'Orders',
-    hint: 'One row per order: order_id, opened_at, channel. Staff, payment method and more are optional.',
+    hint: 'One row per order: number, time and channel. Staff, payment method and more are optional.',
   },
   {
     kind: 'order_lines',
     label: 'Order lines',
-    hint: 'One row per item in an order: order_id, item, quantity, unit_price.',
+    hint: 'One row per item in an order: order number, item, quantity and unit price.',
   },
 ]
 
 export type ImportReport = {
   ok: boolean
-  problems: { file: FileKind; row: number | null; column: string | null; message: string }[]
+  problems: {
+    kind: FileKind
+    file: string | null
+    row: number | null
+    column: string | null
+    their_column: string | null
+    message: string
+  }[]
   problem_count: number
   warnings: string[]
   ignored_columns: Partial<Record<FileKind, string[]>>
@@ -71,11 +79,11 @@ export type ImportReport = {
   not_recorded: string[]
 }
 
-const MAX_BYTES = 48 * 1024 * 1024
+const MB = 1024 * 1024
 
 /** The bytes as they are: the server finds out the text encoding. */
 async function base64(file: File): Promise<string> {
-  if (file.size > MAX_BYTES) throw new Error(`${file.name} is larger than 48 MB.`)
+  if (file.size > 48 * MB) throw new Error(`${file.name} is larger than 48 MB.`)
   const url = await new Promise<string>((resolve, reject) => {
     const reader = new FileReader()
     reader.onload = () => resolve(reader.result as string)
@@ -85,19 +93,23 @@ async function base64(file: File): Promise<string> {
   return url.slice(url.indexOf(',') + 1)
 }
 
-async function send(path: string, files: Record<FileKind, File>): Promise<ImportReport> {
-  const [menu, orders, order_lines] = await Promise.all(
-    [files.menu, files.orders, files.order_lines].map(base64),
-  )
-  return call('POST', path, { menu, orders, order_lines })
+/** What the columns of a file are called and hold. */
+export const lookAt = async (kind: FileKind, file: File): Promise<Look> =>
+  call('POST', 'data/import/look', { kind, content: await base64(file) })
+
+async function send(path: string, files: File[], how: How): Promise<ImportReport> {
+  if (files.reduce((sum, file) => sum + file.size, 0) > 144 * MB)
+    throw new Error('The files are larger than 144 MB together.')
+  const contents = await Promise.all(files.map(base64))
+  return call('POST', path, { ...how, files: contents.map((content, i) => ({ name: how.names[i], content })) })
 }
 
-export const checkFiles = (files: Record<FileKind, File>) => send('data/import/check', files)
+export const checkFiles = (files: File[], how: How) => send('data/import/check', files, how)
 
-export async function importFiles(files: Record<FileKind, File>): Promise<ImportReport> {
+export async function importFiles(files: File[], how: How): Promise<ImportReport> {
   making.value = true
   try {
-    const report = await send('data/import', files)
+    const report = await send('data/import', files, how)
     await loadStatus()
     return report
   } finally {

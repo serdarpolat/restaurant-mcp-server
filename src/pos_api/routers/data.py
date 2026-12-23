@@ -4,8 +4,8 @@ from fastapi import APIRouter, Body, Query
 from pydantic import Field
 
 from pos_api.deps import SessionDep
-from pos_api.schemas import DataStatus, ImportFiles, ImportReport
-from pos_api.services import demo_data
+from pos_api.schemas import DataStatus, FileLook, ImportReport, ImportRequest, LookRequest
+from pos_api.services import demo_data, matching
 
 router = APIRouter(prefix="/data", tags=["data"])
 
@@ -32,12 +32,18 @@ def set_auto_refresh(session: SessionDep, enabled: Annotated[bool, Body(embed=Tr
     return demo_data.status(session)
 
 
+@router.post("/import/look", response_model=FileLook)
+def look_at_file(request: LookRequest):
+    """The columns of one file, with examples and how they probably match ours."""
+    return matching.look(request.kind, request.content)
+
+
 @router.post("/import", response_model=ImportReport)
 def import_data(
     session: SessionDep,
-    files: ImportFiles,
+    request: ImportRequest,
     check: Annotated[bool, Query(description="Only report what the files hold")] = True,
 ):
     """Replace ALL data with the restaurant's own menu and orders. Files with a problem are
     reported and never saved."""
-    return demo_data.import_files(session.get_bind(), dict(files), check)
+    return demo_data.import_files(session.get_bind(), request, check)

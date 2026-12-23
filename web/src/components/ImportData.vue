@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import { FileCheck, LoaderCircle, Upload } from '@lucide/vue'
-import { computed, reactive, ref } from 'vue'
+import { FileCheck, LoaderCircle, TriangleAlert, Upload, X } from '@lucide/vue'
+import { computed, nextTick, reactive, ref, useTemplateRef } from 'vue'
+import MatchColumns from '@/components/MatchColumns.vue'
 import { Button } from '@/components/ui/button'
 import { messageOf } from '@/lib/api'
 import {
@@ -10,39 +11,144 @@ import {
   type ImportReport,
   importFiles,
   localDate,
+  lookAt,
   making,
   status,
 } from '@/lib/data'
+import {
+  type Choice,
+  type Entry,
+  firstChoice,
+  type Group,
+  groupKey,
+  groupsOf,
+  howToRead,
+  labelOf,
+  needsMatching,
+  openCount,
+  uniqueName,
+  type Words,
+} from '@/lib/matching'
 
-const chosen = reactive<Partial<Record<FileKind, File>>>({})
+const ICONS: Record<string, typeof Upload> = {
+  empty: Upload,
+  reading: LoaderCircle,
+  open: TriangleAlert,
+  ready: FileCheck,
+}
+const ROW_NAMES: Record<FileKind, string> = {
+  menu: 'item',
+  orders: 'order',
+  order_lines: 'line',
+}
+const each = <T,>(make: (kind: FileKind) => T) =>
+  Object.fromEntries(FILES.map(({ kind }) => [kind, make(kind)])) as Record<FileKind, T>
+
+const boxes = reactive(each<Entry[]>(() => []))
+const choices = reactive(each<Record<string, Choice>>(() => ({}))) // by the columns of the file
+const words = reactive<Words>({})
+const wanted = reactive(each(() => false)) // the owner asked to match more columns
 const report = ref<ImportReport | null>(null)
 const busy = ref<'' | 'check' | 'import'>('')
 const error = ref('')
 const done = ref(false)
-const over = ref<FileKind | null>(null) // a file is dragged above this row
+const over = ref<FileKind | null>(null) // a file is dragged above this box
+const matching = useTemplateRef('matching')
+let lastId = 0
 
 const number = new Intl.NumberFormat('en-US', { maximumFractionDigits: 2 })
-const ready = computed(() => FILES.every((file) => chosen[file.kind]))
-const labelOf = (kind: string) => FILES.find((file) => file.kind === kind)?.label ?? kind
+const kindLabel = (kind: string) => FILES.find((file) => file.kind === kind)?.label ?? kind
+
+const groups = computed(() => each((kind) => groupsOf(boxes[kind], choices[kind])))
+const toMatch = computed(() =>
+  FILES.filter(({ kind }) => wanted[kind] || needsMatching(groups.value[kind])),
+)
+const states = computed(() =>
+  each((kind) => {
+    const entries = boxes[kind]
+    if (!entries.length) return { name: 'empty', text: '' }
+    if (entries.some((e) => e.error)) return { name: 'open', text: 'A file cannot be used.' }
+    if (entries.some((e) => !e.look)) return { name: 'reading', text: 'Reading…' }
+    const open = openCount(groups.value[kind], words)
+    if (open) return { name: 'open', text: `${open} left to match below.` }
+    const matched = toMatch.value.some((file) => file.kind === kind)
+    return { name: 'ready', text: matched ? 'All matched.' : 'All needed columns found.' }
+  }),
+)
+const ready = computed(() => FILES.every(({ kind }) => states.value[kind].name === 'ready'))
+const unfinished = computed(() => FILES.some(({ kind }) => states.value[kind].name === 'open'))
 const ignored = computed(() =>
   Object.entries(report.value?.ignored_columns ?? {}).map(
-    ([kind, columns]) => `${labelOf(kind)}: ${columns.join(', ')}`,
+    ([kind, columns]) => `${kindLabel(kind)}: ${columns.join(', ')}`,
+  ),
+)
+const canMatchMore = computed(() =>
+  Object.keys(report.value?.ignored_columns ?? {}).some(
+    (kind) => !toMatch.value.some((file) => file.kind === kind),
   ),
 )
 
-function choose(kind: FileKind, event: Event) {
-  chosen[kind] = (event.target as HTMLInputElement).files?.[0]
+/** The last check says nothing about the files as they are now. */
+function changed() {
   report.value = null
   error.value = ''
   done.value = false
+}
+
+function add(kind: FileKind, event: Event) {
+  const input = event.target as HTMLInputElement
+  for (const file of input.files ?? []) {
+    const taken = boxes[kind].map((entry) => entry.name)
+    boxes[kind].push({ id: ++lastId, file, name: uniqueName(file.name, taken), look: null, error: '' })
+    void read(kind, boxes[kind].at(-1)!)
+  }
+  input.value = '' // the same file can be chosen again after it was removed
+  changed()
+}
+
+async function read(kind: FileKind, entry: Entry) {
+  try {
+    const look = await lookAt(kind, entry.file)
+    if (look.error) entry.error = look.error
+    else choices[kind][groupKey(look)] ??= firstChoice(look)
+    entry.look = look
+  } catch (problem) {
+    entry.error = messageOf(problem)
+  }
+}
+
+function remove(kind: FileKind, entry: Entry) {
+  boxes[kind].splice(boxes[kind].indexOf(entry), 1)
+  changed()
+  document.getElementById(`file-${kind}`)?.focus()
+}
+
+function setColumn(kind: FileKind, group: Group, field: string, column: string, every: string) {
+  const choice = choices[kind][group.key]!
+  choice.columns[field] = column
+  choice.every[field] = every
+  changed()
+}
+
+function setWord(field: string, word: string, value: string) {
+  words[field] = { ...words[field], [word]: value }
+  changed()
+}
+
+async function matchMore() {
+  for (const kind of Object.keys(report.value?.ignored_columns ?? {})) wanted[kind as FileKind] = true
+  changed()
+  await nextTick()
+  matching.value?.scrollIntoView({ block: 'start' })
+  matching.value?.focus({ preventScroll: true })
 }
 
 async function run(what: 'check' | 'import') {
   busy.value = what
   error.value = ''
   try {
-    const files = chosen as Record<FileKind, File>
-    report.value = await (what === 'check' ? checkFiles(files) : importFiles(files))
+    const { files, how } = howToRead(boxes, groups.value, words)
+    report.value = await (what === 'check' ? checkFiles(files, how) : importFiles(files, how))
     done.value = what === 'import' && report.value.ok
   } catch (problem) {
     error.value = messageOf(problem)
@@ -55,8 +161,9 @@ async function run(what: 'check' | 'import') {
   <section class="setting">
     <h2 class="text-lg font-bold">Use your own data</h2>
     <p class="max-w-prose">
-      Export your menu and orders from your POS as three CSV files. Your own files need the column
-      names of the examples.
+      Export your menu and orders from your POS as CSV files. A box takes several files, for
+      example one per month. If your POS uses other column names than the examples, you match them
+      here.
     </p>
     <p class="mt-2 max-w-prose text-muted-foreground">
       The files stay on this computer. When you ask a question, the figures in the answer go to the
@@ -72,7 +179,8 @@ async function run(what: 'check' | 'import') {
           class="drop"
           :class="{
             over: over === file.kind,
-            filled: chosen[file.kind],
+            filled: boxes[file.kind].length,
+            open: states[file.kind].name === 'open',
             idle: busy || making,
           }"
           @dragenter="over = file.kind"
@@ -80,21 +188,35 @@ async function run(what: 'check' | 'import') {
           @drop="over = null"
         >
           <component
-            :is="chosen[file.kind] ? FileCheck : Upload"
+            :is="ICONS[states[file.kind].name]"
             class="size-8 shrink-0"
+            :class="states[file.kind].name === 'reading' && 'animate-spin'"
             aria-hidden="true"
           />
           <div class="min-w-0">
             <label :for="`file-${file.kind}`" class="text-xl font-bold">{{ file.label }}</label>
-            <p class="hint mt-1 text-sm">{{ file.hint }}</p>
+            <p class="hint mt-1 text-sm">{{ states[file.kind].text || file.hint }}</p>
           </div>
+          <ul v-if="boxes[file.kind].length" class="entries">
+            <li v-for="entry in boxes[file.kind]" :key="entry.id">
+              <span class="min-w-0">
+                <span class="font-semibold break-words">{{ entry.name }}</span>
+                <span v-if="entry.error" class="block text-sm">{{ entry.error }}</span>
+              </span>
+              <button
+                type="button"
+                :aria-label="`Remove ${entry.name}`"
+                :disabled="!!busy || making"
+                @click="remove(file.kind, entry)"
+              >
+                <X class="size-4" aria-hidden="true" />
+              </button>
+            </li>
+          </ul>
           <div class="action min-w-0">
-            <p v-if="chosen[file.kind]" class="font-semibold break-words">
-              {{ chosen[file.kind]!.name }}
-            </p>
             <p class="flex flex-wrap items-center gap-x-3 gap-y-2">
-              <span class="choose">{{ chosen[file.kind] ? 'Replace' : 'Choose file' }}</span>
-              <span v-if="!chosen[file.kind]" class="font-medium">or drop it here</span>
+              <span class="choose">{{ boxes[file.kind].length ? 'Add files' : 'Choose files' }}</span>
+              <span v-if="!boxes[file.kind].length" class="font-medium">or drop them here</span>
             </p>
           </div>
           <a
@@ -106,24 +228,45 @@ async function run(what: 'check' | 'import') {
           <input
             :id="`file-${file.kind}`"
             type="file"
+            multiple
             accept=".csv,.txt,text/csv"
             :disabled="!!busy || making"
             class="absolute inset-0 cursor-pointer opacity-0 disabled:cursor-default"
-            @change="choose(file.kind, $event)"
+            @change="add(file.kind, $event)"
           />
         </div>
       </div>
     </div>
 
-    <Button
-      v-if="!report?.ok"
-      class="mt-4"
-      variant="outline"
-      :disabled="!ready || !!busy || making"
-      @click="run('check')"
-    >
-      <LoaderCircle v-if="busy" class="animate-spin" aria-hidden="true" /> Check the files
-    </Button>
+    <div v-if="toMatch.length" ref="matching" class="mt-8" tabindex="-1">
+      <h3 class="text-2xl font-bold tracking-tight">Match your columns</h3>
+      <p class="mt-1 max-w-prose text-muted-foreground">
+        We filled in what looks right. Compare each line with the examples from your file.
+      </p>
+      <MatchColumns
+        v-for="file in toMatch"
+        :key="file.kind"
+        :label="file.label"
+        :row-name="ROW_NAMES[file.kind]"
+        :groups="groups[file.kind]"
+        :words="words"
+        :disabled="!!busy || making"
+        @column="(...change) => setColumn(file.kind, ...change)"
+        @word="setWord"
+      />
+    </div>
+
+    <div v-if="!report?.ok" class="mt-4 flex flex-wrap items-center gap-x-4 gap-y-2">
+      <Button
+        :variant="ready ? 'default' : 'outline'"
+        :disabled="!ready || !!busy || making"
+        @click="run('check')"
+      >
+        <LoaderCircle v-if="busy" class="animate-spin" aria-hidden="true" /> Check the files
+      </Button>
+      <p v-if="unfinished" class="text-muted-foreground">Finish the yellow parts first.</p>
+      <p v-else-if="ready" class="text-muted-foreground">Nothing is saved by the check.</p>
+    </div>
 
     <div aria-live="polite">
       <p v-if="error" class="mt-4 rounded-2xl border border-destructive p-4 break-words">
@@ -141,9 +284,12 @@ async function run(what: 'check' | 'import') {
         <ul class="mt-3 space-y-2">
           <li v-for="(problem, index) in report.problems" :key="index" class="break-words">
             <span class="text-muted-foreground">
-              {{ labelOf(problem.file)
-              }}<template v-if="problem.row">, row {{ problem.row }}</template
-              ><template v-if="problem.column">, {{ problem.column }}</template
+              {{ kindLabel(problem.kind)
+              }}<template v-if="problem.file">, {{ problem.file }}</template
+              ><template v-if="problem.row">, row {{ problem.row }}</template
+              ><template v-if="problem.column"
+                >, {{ labelOf(problem.column)
+                }}<template v-if="problem.their_column"> ({{ problem.their_column }})</template></template
               >:
             </span>
             {{ problem.message }}
@@ -169,6 +315,9 @@ async function run(what: 'check' | 'import') {
           </li>
           <li v-for="columns in ignored" :key="columns">Columns not used. {{ columns }}</li>
         </ul>
+        <Button v-if="canMatchMore" class="mt-3" variant="outline" size="sm" @click="matchMore">
+          Match more columns
+        </Button>
         <details class="mt-3">
           <summary class="cursor-pointer">What the chat will not be able to answer</summary>
           <ul class="mt-2 list-disc space-y-1 pl-5 text-muted-foreground">
@@ -240,7 +389,7 @@ async function run(what: 'check' | 'import') {
   background: color-mix(in srgb, var(--yellow) 22%, var(--background));
 }
 /* A file dropped on the link would open in the browser. */
-.drop.over a {
+.drop.over :is(a, button) {
   pointer-events: none;
 }
 .drop.filled {
@@ -248,13 +397,50 @@ async function run(what: 'check' | 'import') {
   background: var(--mint);
   color: var(--mint-ink);
 }
+.drop.filled.open {
+  border-color: var(--yellow);
+  background: var(--yellow);
+  color: var(--yellow-ink);
+}
 .filled .hint {
   color: inherit;
+}
+.entries li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding-block: 0.25rem;
+  border-top: 1px solid color-mix(in srgb, currentColor 30%, transparent);
+  overflow-wrap: anywhere;
+}
+/* Above the file input, which covers the box. */
+.entries button {
+  position: relative;
+  z-index: 10;
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 2rem;
+  height: 2rem;
+  border-radius: 0.5rem;
+  cursor: pointer;
+}
+.entries button:hover {
+  background: color-mix(in srgb, currentColor 15%, transparent);
+}
+.entries button:focus-visible {
+  outline-color: currentColor;
 }
 .filled .choose,
 .drop.filled:not(.idle):hover .choose {
   background: var(--mint-ink);
   color: var(--mint);
+}
+.filled.open .choose,
+.drop.filled.open:not(.idle):hover .choose {
+  background: var(--yellow-ink);
+  color: var(--yellow);
 }
 .drop:has(input:focus-visible) {
   outline: 3px solid var(--ring);
