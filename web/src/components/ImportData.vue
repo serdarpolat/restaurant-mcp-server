@@ -181,6 +181,16 @@ function setColumn(kind: FileKind, group: Group, field: string, column: string, 
   changed()
 }
 
+function setTime(kind: FileKind, group: Group, field: string, column: string) {
+  choices[kind][group.key]!.times[field] = column
+  changed()
+}
+
+function setNextDay(kind: FileKind, group: Group, nextDay: boolean) {
+  choices[kind][group.key]!.next_day = nextDay
+  changed()
+}
+
 function setWord(field: string, word: string, value: string) {
   words[field] = { ...words[field], [word]: value }
   changed()
@@ -315,6 +325,8 @@ async function run(what: 'check' | 'import') {
         :words="words"
         :disabled="!!busy || making"
         @column="(...change) => setColumn(file.kind, ...change)"
+        @time="(...change) => setTime(file.kind, ...change)"
+        @next-day="(...change) => setNextDay(file.kind, ...change)"
         @word="setWord"
       />
     </div>

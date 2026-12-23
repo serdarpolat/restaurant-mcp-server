@@ -1,5 +1,7 @@
 import { expect, test } from 'vitest'
 import {
+  type Choice,
+  closesSameDay,
   columnProblem,
   type Entry,
   type Field,
@@ -12,6 +14,7 @@ import {
   openCount,
   openSheets,
   sheetName,
+  timeProblem,
   uniqueName,
   type Word,
   wordsOf,
@@ -33,8 +36,9 @@ const look = (columns: Record<string, Word[] | null>, matches: Look['matches'], 
   sheets: [],
   rows: 1,
   fields: FIELDS,
-  columns: Object.entries(columns).map(([name, words]) => ({ name, examples: [], words })),
+  columns: Object.entries(columns).map(([name, words]) => ({ name, examples: [], words, holds: null })),
   matches,
+  times: {},
   our_names: ours,
 })
 let id = 0
@@ -79,11 +83,11 @@ test('a file with other columns has its own choice, but shares the words', () =>
 
 test('one column cannot be two things, and a column with many words is no channel', () => {
   const file = theirs([])
-  const twice = { columns: { order_id: 'Check', channel: 'Check' }, every: {} }
+  const twice = { columns: { order_id: 'Check', channel: 'Check' }, every: {}, times: {}, next_day: false }
   const [group] = groupsOf([entry('a.csv', file)], { [groupKey(file)]: twice })
   expect(columnProblem(group!, FIELDS[0]!)).toBe('Also chosen for Channel.')
   const [many] = groupsOf([entry('a.csv', file)], {
-    [groupKey(file)]: { columns: { channel: 'Check' }, every: {} },
+    [groupKey(file)]: { columns: { channel: 'Check' }, every: {}, times: {}, next_day: false },
   })
   expect(columnProblem(many!, FIELDS[1]!)).toContain('Too many different words')
   expect(columnProblem(many!, FIELDS[0]!)).toBe('')
@@ -91,7 +95,7 @@ test('one column cannot be two things, and a column with many words is no channe
 
 test('the request holds every file once, with its choices and the words in use', () => {
   const orders = theirs([word('Van', 1, { channel: null })])
-  orders.columns.push({ name: 'Paid', examples: [], words: [word('Barter', 1, { payment_method: null })] })
+  orders.columns.push({ name: 'Paid', examples: [], holds: null, words: [word('Barter', 1, { payment_method: null })] })
   const choice = firstChoice(orders)
   choice.columns.payment_method = 'Paid'
   const boxes = { menu: [], orders: [entry('a.csv', orders)], order_lines: [] }
@@ -106,6 +110,8 @@ test('the request holds every file once, with its choices and the words in use',
         sheet: null,
         columns: { order_id: 'Check', channel: 'Type', payment_method: 'Paid' },
         every: {},
+        times: {},
+        next_day: false,
       },
     ],
     order_lines: [],
@@ -142,4 +148,49 @@ test('sheets nobody can place are open', () => {
 test('two files with one name get two names', () => {
   expect(uniqueName('a.csv', [])).toBe('a.csv')
   expect(uniqueName('a.csv', ['a.csv', 'a.csv (2)'])).toBe('a.csv (3)')
+})
+
+const MOMENTS: Field[] = [
+  { name: 'opened_at', required: true, choices: null },
+  { name: 'closed_at', required: false, choices: null },
+]
+function moments(columns: Record<string, Look['columns'][0]['holds']>, choice: Partial<Choice>) {
+  const from: Look = {
+    ...look({}, {}),
+    fields: MOMENTS,
+    columns: Object.entries(columns).map(([name, holds]) => ({ name, holds, examples: [], words: null })),
+  }
+  const full = { columns: {}, every: {}, times: {}, next_day: false, ...choice }
+  const boxes = { menu: [], orders: [entry('o.csv', from)], order_lines: [] }
+  const groups = { menu: [], orders: groupsOf(boxes.orders, { [groupKey(from)]: full }), order_lines: [] }
+  return { group: groups.orders[0]!, how: () => howToRead(boxes, groups, {}).how.orders[0]! }
+}
+
+test('a day needs its time, but 00:00 can be meant', () => {
+  const columns = { opened_at: 'Day' }
+  expect(timeProblem(moments({ Day: 'date' }, { columns }).group, 'opened_at')).toBe('')
+  expect(timeProblem(moments({ Day: 'midnight' }, { columns }).group, 'opened_at')).toBe(null)
+  expect(timeProblem(moments({ Day: null }, { columns }).group, 'opened_at')).toBe(null)
+  const { group } = moments({ Day: 'time' }, { columns })
+  expect(columnProblem(group, MOMENTS[0]!)).toContain('only times')
+})
+
+test('one day can be that of opening and of closing', () => {
+  const file = { Day: 'date', From: 'time', To: 'time' } as const
+  const columns = { opened_at: 'Day', closed_at: 'Day' }
+  const { group, how } = moments(file, { columns, times: { opened_at: 'From', closed_at: 'To' }, next_day: true })
+  expect(closesSameDay(group)).toBe(true)
+  expect(openCount([group], {})).toBe(0)
+  expect(how()).toMatchObject({ times: { opened_at: 'From', closed_at: 'To' }, next_day: true })
+  const same = moments(file, { columns, times: { opened_at: 'From', closed_at: 'From' } }).group
+  expect(timeProblem(same, 'closed_at')).toBe('Also chosen as the time of Opened at.')
+  expect(openCount([moments(file, { columns, times: { opened_at: 'From' } }).group], {})).toBe(1)
+})
+
+test('a time that is no longer needed is not sent', () => {
+  const { how } = moments(
+    { Moment: null, From: 'time' },
+    { columns: { opened_at: 'Moment' }, times: { opened_at: 'From' }, next_day: true },
+  )
+  expect(how()).toMatchObject({ times: {}, next_day: false })
 })

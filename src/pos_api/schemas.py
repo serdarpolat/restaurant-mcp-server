@@ -376,6 +376,10 @@ class ImportSource(BaseModel):
     columns: dict[str, str] = {}  # our column -> the file's column
     every: dict[str, str] = {}  # our column -> the value of all rows, e.g. channel: pickup
     sheet: str | None = None  # needed when a workbook has several
+    # opened_at or closed_at -> the file's column with the time, when `columns` has only the day.
+    # closed_at may name the same column as opened_at: it closed on the day it was opened.
+    times: dict[str, str] = {}
+    next_day: bool = False  # and if that is before it was opened, on the day after
 
 
 class ImportRequest(BaseModel):
@@ -413,6 +417,8 @@ class FileColumn(BaseModel):
     name: str
     examples: list[str]
     words: list[FileWord] | None  # None: too many different ones
+    # Only days, only days written with 00:00, only times; None for anything else.
+    holds: Literal["date", "midnight", "time"] | None = None
 
 
 class FileSheet(BaseModel):
@@ -430,7 +436,8 @@ class FileLook(BaseModel):
     fields: list[FileField]
     columns: list[FileColumn]
     matches: dict[str, str]  # our column -> the file's, as proposed
-    our_names: bool  # the file has all required columns under our names
+    times: dict[str, str] = {}  # like ImportSource.times, as proposed
+    our_names: bool  # it can be read without a match: the required columns have our names
 
 
 class ImportProblem(BaseModel):
