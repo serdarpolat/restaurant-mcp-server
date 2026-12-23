@@ -15,7 +15,7 @@ from sqlmodel import Session, create_engine, select
 from pos_api.db import models as m
 from pos_api.db.seed import refresh_allowed_by_env, seed
 from pos_api.errors import Conflict, Invalid
-from pos_api.schemas import DataStatus, ImportReport, TableCount
+from pos_api.schemas import DataStatus, ImportReport, ImportRequest, TableCount
 from pos_api.services import importer, recorded
 from pos_api.timeutil import to_local
 
@@ -81,9 +81,9 @@ def regenerate(engine: Engine, days: int) -> None:
     _replace(engine, lambda new: seed(days=days, db_engine=new, verbose=False))
 
 
-def import_files(engine: Engine, files: dict[str, bytes], check: bool) -> ImportReport:
+def import_files(engine: Engine, request: ImportRequest, check: bool) -> ImportReport:
     """Replace everything with the restaurant's own data, if the files have no problem."""
-    data = importer.read(**files)
+    data = importer.read(importer.sources(request), request.words)
     report = importer.report(data)
     if report.ok and not check:
         _replace(engine, lambda new: importer.save(data, new))
