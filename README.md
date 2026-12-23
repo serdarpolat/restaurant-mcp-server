@@ -35,16 +35,49 @@ cannot answer - is in [docs/QUESTIONS.md](docs/QUESTIONS.md).
 > expose the API or the HTTP MCP endpoint to a network. Connecting a real POS (behind
 > authentication, read-only first) is planned but not built yet.
 
-## Try it in 2 minutes
+## Start here if you run a restaurant
 
-Pick one. Each option creates its own demo database (90 days of realistic sales) on first
+The [web chat](#the-web-chat) is a page on your own computer where you ask questions about your
+sales. It is also the only way to load your own menu and orders. It starts with a made-up
+restaurant, so you can try it before you export anything.
+
+1. **Install** [git](https://git-scm.com/downloads),
+   [uv](https://docs.astral.sh/uv/getting-started/installation/),
+   [Node.js](https://nodejs.org) 22 or newer and [LM Studio](https://lmstudio.ai).
+2. **Get a model.** In LM Studio, download `magistral-small-2509` (about 14 GB; it needs a
+   computer that can run a model of that size). Load it with a context length of **32,768** and
+   start the server on the Developer tab. No such computer? Skip this step and add a cloud
+   provider on the Models page in step 4; the data needed for an answer is then sent to it.
+3. **Download and start the chat.** In a terminal, one line at a time:
+
+   ```bash
+   git clone https://github.com/serdarpolat/restaurant-mcp-server
+   cd restaurant-mcp-server/web
+   npm ci
+   npm run build
+   cd ..
+   uv run --extra web restaurant-pos-web
+   ```
+
+   Keep this window open: closing it stops the chat. Next time, only the last line is needed, in
+   the `restaurant-mcp-server` folder.
+4. **Open http://localhost:8080** and click one of the questions.
+5. **Load your own data** on the Data page: three CSV files, explained under
+   [Your own data](#your-own-data). Compare the totals with your POS before you trust an answer.
+
+## Other ways to run it
+
+For developers, and for using the tools inside Claude Desktop or LM Studio. Pick one. Each
+option creates its own demo database (90 days of realistic sales) on first
 start, which takes about 15 seconds. The demo data is regenerated when it is more than a day
 old, so "today" always has sales. You can turn that off on the web chat's Data page or with
 `POS_DEMO_REFRESH=0`.
 
-### Option 1: Claude Desktop, zero setup (recommended)
+### Option 1: Claude Desktop
 
-Needs only [uv](https://docs.astral.sh/uv/getting-started/installation/) and git. Add this to
+Needs [uv](https://docs.astral.sh/uv/getting-started/installation/) and
+[git](https://git-scm.com/downloads), and one edit of a settings file. Your questions and the
+restaurant data needed to answer them are sent to Anthropic. Add this to
 `claude_desktop_config.json` (Windows: `%APPDATA%\Claude\`, macOS:
 `~/Library/Application Support/Claude/`) and restart Claude Desktop:
 
@@ -89,7 +122,7 @@ were run with.
    ```
 
 2. In LM Studio, search for and download the model (for example `magistral-small-2509`).
-3. Load it with a context length of **16k or more**. The 20 tool descriptions alone take
+3. Load it with a context length of **32,768**. The 32 tool descriptions alone take
    several thousand tokens, and a short context makes the model forget the tools.
 4. Open the **Program** tab, choose **Install > Edit mcp.json**, and add
    the server. The file uses the same format as Claude Desktop's config:
@@ -206,8 +239,8 @@ server. With a model in LM Studio, the default, nothing leaves your computer.
 - **Data page:** see what the database holds, replace it with new demo data (30 days to a
   year), and choose whether old demo data is replaced on start. Replacing deletes everything,
   including orders you made in the chat; the page asks first.
-- **Figures beside the chat:** revenue, the ten best sellers, busiest day and orders of last week,
-  read from the POS reports without the model. If your own data ends earlier, its last week is shown.
+- **Figures beside the chat:** revenue, the ten best sellers, best day by revenue and orders of last
+  week, read from the POS reports without the model. If your own data ends earlier, its last week is shown.
   On small screens a button opens them.
 - **Theme:** dark; switch to light at the bottom left. The browser remembers it.
 - **Charts:** rankings (the first ten), days, hours and weekdays are also drawn below the answer.
