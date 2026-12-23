@@ -5,9 +5,9 @@ only `importer` decides what is read. What is not clear is left open, not guesse
 
 from collections import Counter
 
-from pos_api.schemas import FileColumn, FileField, FileLook, FileWord
+from pos_api.schemas import FileColumn, FileField, FileLook, FileSheet, FileWord
 from pos_api.services.importer import ACCEPTED, FILES, choices, exact_columns
-from pos_api.services.tables import Unreadable, key, open_table
+from pos_api.services.tables import Unreadable, key, open_table, sheets, shown
 
 MAX_WORDS = 40  # a column with more different words is not a channel or a payment method
 MAX_SPELLINGS = 400
@@ -141,21 +141,61 @@ def _proposals(kind: str, names: list[str]) -> dict[str, str]:
     return found
 
 
-def look(kind: str, content: bytes) -> FileLook:
+def _looks_like(names: list[str]) -> tuple[float, str | None]:
+    """The kind whose required columns are there, and which part of them."""
+    parts = []
+    for kind, columns in FILES.items():
+        found = _proposals(kind, names)
+        required = columns["required"]
+        parts.append((sum(c in found for c in required) / len(required), kind))
+    parts.sort(reverse=True)
+    (best, kind), (second, _) = parts[:2]
+    return (best, kind) if best > 0.6 and best > second else (0, None)
+
+
+def _sheets(found: dict[str, tuple[list[str], int]]) -> list[FileSheet]:
+    """What each sheet probably holds. A half-fitting one gives way to one that fits."""
+    likely = {name: _looks_like(names) for name, (names, _) in found.items()}
+    complete = {kind for part, kind in likely.values() if part == 1}
+    ours = any(
+        _has_required(kind, exact_columns(kind, names))
+        for names, _ in found.values()
+        for kind in FILES
+    )
+    result = []
+    for name, (_, rows) in found.items():
+        part, kind = likely[name]
+        if part < 1 and kind in complete:
+            kind = None
+        result.append(FileSheet(name=name, rows=rows, kind=kind or ("none" if ours else None)))
+    return result
+
+
+def look(kind: str, content: bytes, sheet: str | None = None) -> FileLook:
     """The columns of one file with examples, and how they probably match ours."""
     fields = [
         FileField(name=c, required=c in FILES[kind]["required"], choices=choices(c))
         for c in FILES[kind]["required"] + FILES[kind]["optional"]
     ]
     try:
-        names, rows = open_table(content)
+        if sheet is None and len(found := sheets(content)) > 1:
+            return FileLook(
+                error=None,
+                sheets=_sheets(found),
+                rows=0,
+                fields=fields,
+                columns=[],
+                matches={},
+                our_names=False,
+            )
+        names, rows = open_table(content, sheet)
         examples: list[list[str]] = [[] for _ in names]
         spellings: list[Counter[str] | None] = [Counter() for _ in names]
         total = 0
         for _, cells in rows:
             total += 1
             for i, cell in enumerate(cells[: len(names)]):
-                text = " ".join(cell.split())
+                text = " ".join(shown(cell).split())
                 if not text:
                     continue
                 if len(examples[i]) < EXAMPLES and text[:60] not in examples[i]:

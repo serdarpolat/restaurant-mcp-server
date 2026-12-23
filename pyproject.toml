@@ -13,6 +13,8 @@ dependencies = [
     "mcp>=2.3,<3",
     "python-dotenv>=1.0",
     "tzdata>=2024.1",  # timezone database for Windows
+    "openpyxl>=3.1.5",  # a restaurant's own data from .xlsx
+    "xlrd>=2.0.1",  # and from .xls
 ]
 
 [project.scripts]

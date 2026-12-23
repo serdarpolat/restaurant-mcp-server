@@ -29,7 +29,7 @@ cannot answer - is in [docs/QUESTIONS.md](docs/QUESTIONS.md).
 
 > [!WARNING]
 > **Work in progress.** This project runs on generated data for a fictional restaurant, or on
-> [CSV files you upload](#your-own-data) to ask questions about your own sales. It is not
+> [files you upload](#your-own-data) to ask questions about your own sales. It is not
 > connected to any real POS system, the API has no authentication, and
 > it is not ready for real restaurants or real money. Run it on your own computer and do not
 > expose the API or the HTTP MCP endpoint to a network. Connecting a real POS (behind
@@ -62,7 +62,7 @@ restaurant, so you can try it before you export anything.
    Keep this window open: closing it stops the chat. Next time, only the last line is needed, in
    the `restaurant-mcp-server` folder.
 4. **Open http://localhost:8080** and click one of the questions.
-5. **Load your own data** on the Data page: three CSV files, explained under
+5. **Load your own data** on the Data page: your menu, orders and order lines as Excel, CSV or JSON files, explained under
    [Your own data](#your-own-data). Compare the totals with your POS before you trust an answer.
 
 ## Other ways to run it
@@ -235,7 +235,7 @@ server. With a model in LM Studio, the default, nothing leaves your computer.
 - API keys are stored unencrypted in `~/.restaurant-mcp-server/providers.json`. They are never
   sent back to the page, and a saved key is dropped when you change the provider's address.
 - `POS_WEB_LLM_URL` sets the address of the first provider, before you have changed any.
-- **Your own data:** upload your menu and orders as CSV files, whatever their columns are called, see [below](#your-own-data).
+- **Your own data:** upload your menu and orders as Excel, CSV or JSON files, whatever their columns are called, see [below](#your-own-data).
 - **Data page:** see what the database holds, replace it with new demo data (30 days to a
   year), and choose whether old demo data is replaced on start. Replacing deletes everything,
   including orders you made in the chat; the page asks first.
@@ -254,10 +254,11 @@ server. With a model in LM Studio, the default, nothing leaves your computer.
 
 The Data page of the web chat replaces the demo data with your own menu and orders:
 
-1. Export your menu, orders and order lines from your POS as CSV files, with the column names in
-   the first row ([examples](web/public/examples)).
+1. Export your menu, orders and order lines from your POS as Excel (`.xlsx`, `.xls`), CSV or JSON
+   files, with the column names in the first row ([examples](web/public/examples)).
 2. Under "Use your own data", drop the files on their boxes (Menu, Orders, Order lines) or click a
-   box to choose them. A box takes several files, for example one per month.
+   box to choose them. A box takes several files, for example one per month. A workbook with several
+   sheets is dropped once, on any box: "What is on each sheet?" then asks what each one holds.
 3. If your POS uses other column names or words, "Match your columns" opens below. Likely matches are
    filled in, with examples from your file next to them: check each one and choose the missing ones.
    A box is yellow until nothing is missing. Files with the names below skip this step.
@@ -280,8 +281,14 @@ The Data page of the web chat replaces the demo data with your own menu and orde
   is refused, and so are its lines: the check names the files, and nothing is saved. A POS that
   starts its order numbers again every month therefore cannot be joined yet:
   only one of those months can be in use.
-- Times are the restaurant's local time: `2026-12-22 19:30` or `22.12.2026 19:30`. Comma or
-  semicolon files, decimal commas and files saved by Excel on Windows work.
+- **Excel:** real date and number cells are used as they are, however they are shown. A date without
+  a time, a percentage instead of an amount and formulas without a saved result are refused. Some
+  POS programs write a web page or XML and call it `.xls`: open such a file in Excel and save it as
+  `.xlsx`. Workbooks with a password cannot be read.
+- **JSON:** a flat list of rows, `[{"item": "Tea", "category": "Drinks", "price": 20}]`. Orders with
+  their lines inside them cannot be read yet.
+- Times are the restaurant's local time: `2026-12-22 19:30` or `22.12.2026 19:30`. In CSV
+  files, commas or semicolons, decimal commas and the encoding of Excel on Windows work.
 - The files are checked first. Every problem is listed with its file, row and column, and
   nothing is saved until there is none. Values that can be read in two ways (`1,234`, `03/04/2026`)
   are refused rather than guessed.

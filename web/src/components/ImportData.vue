@@ -2,6 +2,7 @@
 import { FileCheck, LoaderCircle, TriangleAlert, Upload, X } from '@lucide/vue'
 import { computed, nextTick, reactive, ref, useTemplateRef } from 'vue'
 import MatchColumns from '@/components/MatchColumns.vue'
+import MatchSheets from '@/components/MatchSheets.vue'
 import { Button } from '@/components/ui/button'
 import { messageOf } from '@/lib/api'
 import {
@@ -26,8 +27,13 @@ import {
   labelOf,
   needsMatching,
   openCount,
+  openSheets,
+  sameFile,
+  type SheetKind,
+  sheetName,
   uniqueName,
   type Words,
+  type Workbook,
 } from '@/lib/matching'
 
 const ICONS: Record<string, typeof Upload> = {
@@ -45,6 +51,7 @@ const each = <T,>(make: (kind: FileKind) => T) =>
   Object.fromEntries(FILES.map(({ kind }) => [kind, make(kind)])) as Record<FileKind, T>
 
 const boxes = reactive(each<Entry[]>(() => []))
+const books = reactive<Workbook[]>([])
 const choices = reactive(each<Record<string, Choice>>(() => ({}))) // by the columns of the file
 const words = reactive<Words>({})
 const wanted = reactive(each(() => false)) // the owner asked to match more columns
@@ -75,8 +82,12 @@ const states = computed(() =>
     return { name: 'ready', text: matched ? 'All matched.' : 'All needed columns found.' }
   }),
 )
-const ready = computed(() => FILES.every(({ kind }) => states.value[kind].name === 'ready'))
-const unfinished = computed(() => FILES.some(({ kind }) => states.value[kind].name === 'open'))
+const ready = computed(
+  () => !books.some(openSheets) && FILES.every(({ kind }) => states.value[kind].name === 'ready'),
+)
+const unfinished = computed(
+  () => books.some(openSheets) || FILES.some(({ kind }) => states.value[kind].name === 'open'),
+)
 const ignored = computed(() =>
   Object.entries(report.value?.ignored_columns ?? {}).map(
     ([kind, columns]) => `${kindLabel(kind)}: ${columns.join(', ')}`,
@@ -97,18 +108,24 @@ function changed() {
 
 function add(kind: FileKind, event: Event) {
   const input = event.target as HTMLInputElement
-  for (const file of input.files ?? []) {
-    const taken = boxes[kind].map((entry) => entry.name)
-    boxes[kind].push({ id: ++lastId, file, name: uniqueName(file.name, taken), look: null, error: '' })
-    void read(kind, boxes[kind].at(-1)!)
-  }
+  for (const file of input.files ?? [])
+    if (!books.some((book) => sameFile(book.file, file))) addEntry(kind, file, file.name, null)
   input.value = '' // the same file can be chosen again after it was removed
   changed()
 }
 
+function addEntry(kind: FileKind, file: File, name: string, sheet: string | null) {
+  const taken = boxes[kind].map((entry) => entry.name)
+  const id = ++lastId
+  boxes[kind].push({ id, file, name: uniqueName(name, taken), sheet, look: null, error: '' })
+  void read(kind, boxes[kind].at(-1)!)
+}
+
 async function read(kind: FileKind, entry: Entry) {
   try {
-    const look = await lookAt(kind, entry.file)
+    const look = await lookAt(kind, entry.file, entry.sheet)
+    if (!boxes[kind].includes(entry)) return // removed while it was read
+    if (look.sheets.length) return addBook(kind, entry, look.sheets)
     if (look.error) entry.error = look.error
     else choices[kind][groupKey(look)] ??= firstChoice(look)
     entry.look = look
@@ -117,8 +134,42 @@ async function read(kind: FileKind, entry: Entry) {
   }
 }
 
-function remove(kind: FileKind, entry: Entry) {
+/** The file was dropped on one box, but its sheets go where they belong. */
+function addBook(kind: FileKind, entry: Entry, sheets: Workbook['sheets']) {
   boxes[kind].splice(boxes[kind].indexOf(entry), 1)
+  const { file } = entry
+  if (books.some((book) => sameFile(book.file, file))) return
+  const name = uniqueName(file.name, books.map((book) => book.name))
+  books.push({ file, name, sheets })
+  const book = books.at(-1)!
+  for (const sheet of sheets)
+    if (sheet.kind && sheet.kind !== 'none')
+      addEntry(sheet.kind, file, sheetName(book, sheet.name), sheet.name)
+}
+
+function takeSheet(book: Workbook, sheet: string) {
+  for (const { kind } of FILES)
+    boxes[kind] = boxes[kind].filter((e) => e.file !== book.file || e.sheet !== sheet)
+}
+
+function setSheet(book: Workbook, sheet: string, kind: SheetKind) {
+  takeSheet(book, sheet)
+  book.sheets.find((s) => s.name === sheet)!.kind = kind
+  if (kind !== 'none') addEntry(kind, book.file, sheetName(book, sheet), sheet)
+  changed()
+}
+
+function removeBook(book: Workbook) {
+  for (const sheet of book.sheets) takeSheet(book, sheet.name)
+  books.splice(books.indexOf(book), 1)
+  changed()
+  document.getElementById('file-menu')?.focus()
+}
+
+function remove(kind: FileKind, entry: Entry) {
+  const book = books.find((b) => b.file === entry.file)
+  if (book && entry.sheet !== null) setSheet(book, entry.sheet, 'none')
+  else boxes[kind].splice(boxes[kind].indexOf(entry), 1)
   changed()
   document.getElementById(`file-${kind}`)?.focus()
 }
@@ -161,9 +212,9 @@ async function run(what: 'check' | 'import') {
   <section class="setting">
     <h2 class="text-lg font-bold">Use your own data</h2>
     <p class="max-w-prose">
-      Export your menu and orders from your POS as CSV files. A box takes several files, for
-      example one per month. If your POS uses other column names than the examples, you match them
-      here.
+      Export your menu and orders from your POS as Excel (.xlsx, .xls), CSV or JSON files. A box
+      takes several files, for example one per month, and one workbook can hold all three. If your
+      POS uses other column names than the examples, you match them here.
     </p>
     <p class="mt-2 max-w-prose text-muted-foreground">
       The files stay on this computer. When you ask a question, the figures in the answer go to the
@@ -229,13 +280,25 @@ async function run(what: 'check' | 'import') {
             :id="`file-${file.kind}`"
             type="file"
             multiple
-            accept=".csv,.txt,text/csv"
+            accept=".csv,.txt,.xlsx,.xls,.json,text/csv,application/json"
             :disabled="!!busy || making"
             class="absolute inset-0 cursor-pointer opacity-0 disabled:cursor-default"
             @change="add(file.kind, $event)"
           />
         </div>
       </div>
+    </div>
+
+    <div v-if="books.length" class="mt-8">
+      <h3 class="text-2xl font-bold tracking-tight">What is on each sheet?</h3>
+      <MatchSheets
+        v-for="book in books"
+        :key="book.name"
+        :book="book"
+        :disabled="!!busy || making"
+        @sheet="(sheet, kind) => setSheet(book, sheet, kind)"
+        @remove="removeBook(book)"
+      />
     </div>
 
     <div v-if="toMatch.length" ref="matching" class="mt-8" tabindex="-1">

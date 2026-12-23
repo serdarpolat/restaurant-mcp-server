@@ -35,7 +35,7 @@ def set_auto_refresh(session: SessionDep, enabled: Annotated[bool, Body(embed=Tr
 @router.post("/import/look", response_model=FileLook)
 def look_at_file(request: LookRequest):
     """The columns of one file, with examples and how they probably match ours."""
-    return matching.look(request.kind, request.content)
+    return matching.look(request.kind, request.content, request.sheet)
 
 
 @router.post("/import", response_model=ImportReport)

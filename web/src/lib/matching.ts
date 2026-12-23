@@ -11,8 +11,13 @@ export type Word = {
   unknown: Record<string, string | null>
 }
 export type Column = { name: string; examples: string[]; words: Word[] | null }
+/** `kind`: what the sheet probably holds, 'none' for nothing, null if that is unclear. */
+export type Sheet = { name: string; rows: number; kind: SheetKind | null }
+export type SheetKind = FileKind | 'none'
 export type Look = {
   error: string | null
+  /** Several sheets: each is looked at on its own, and nothing else is filled in here. */
+  sheets: Sheet[]
   rows: number
   fields: Field[]
   columns: Column[]
@@ -25,11 +30,20 @@ export type Choice = { columns: Record<string, string>; every: Record<string, st
 /** Our column -> the word -> our value; '' leaves the cell empty. */
 export type Words = Record<string, Record<string, string>>
 
-export type Entry = { id: number; file: File; name: string; look: Look | null; error: string }
+export type Entry = {
+  id: number
+  file: File
+  name: string
+  sheet: string | null // of a workbook with several
+  look: Look | null
+  error: string
+}
+/** A file with several sheets, each for one of the boxes. */
+export type Workbook = { file: File; name: string; sheets: Sheet[] }
 /** Files of one box with the same columns: they are matched together. */
 export type Group = { key: string; names: string[]; look: Look; choice: Choice }
 
-type Source = Choice & { file: number }
+type Source = Choice & { file: number; sheet: string | null }
 export type How = Record<FileKind, Source[]> & { names: string[]; words: Words }
 
 const LABELS: Record<string, [label: string, hint?: string]> = {
@@ -64,6 +78,14 @@ export const hintOf = (field: string) => LABELS[field]?.[1] ?? ''
 /** dine_in -> Dine in */
 export const valueLabel = (value: string) =>
   value.charAt(0).toUpperCase() + value.slice(1).replaceAll('_', ' ')
+
+const bookName = (entry: Entry) => entry.name.slice(0, -` › ${entry.sheet}`.length)
+export const sheetName = (book: Workbook, sheet: string) => `${book.name} › ${sheet}`
+/** How many sheets of the workbook are waiting for a choice. */
+export const openSheets = (book: Workbook) => book.sheets.filter((s) => s.kind === null).length
+/** Dropping a workbook on a second box adds nothing: all of it is here. */
+export const sameFile = (a: File, b: File) =>
+  a.name === b.name && a.size === b.size && a.lastModified === b.lastModified
 
 /** A name nobody else in the box has. */
 export function uniqueName(name: string, taken: string[]): string {
@@ -167,13 +189,17 @@ export function howToRead(
       const group = groups[kind].find((g) => g.names.includes(entry.name))
       if (!group) continue
       const { columns, every } = group.choice
+      // A workbook is sent once, whatever number of its sheets is used.
+      if (!files.includes(entry.file)) {
+        files.push(entry.file)
+        how.names.push(entry.sheet === null ? entry.name : bookName(entry))
+      }
       how[kind].push({
-        file: files.length,
+        file: files.indexOf(entry.file),
+        sheet: entry.sheet,
         columns: Object.fromEntries(Object.entries(columns).filter(([c, v]) => v && !every[c])),
         every: Object.fromEntries(Object.entries(every).filter(([, v]) => v)),
       })
-      files.push(entry.file)
-      how.names.push(entry.name)
     }
     for (const field of groups[kind][0]?.look.fields ?? [])
       for (const word of field.choices ? wordsOf(groups[kind], field.name) : []) {
