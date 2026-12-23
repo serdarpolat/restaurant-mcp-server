@@ -91,7 +91,7 @@ const view = computed(() => {
     <section class="tile day-tile" :aria-busy="!view">
       <template v-if="view">
         <header>
-          <h2>Busiest day{{ view.title }}</h2>
+          <h2>Best day by revenue{{ view.title }}</h2>
           <button
             type="button"
             :disabled="disabled"
