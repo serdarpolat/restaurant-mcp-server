@@ -28,7 +28,7 @@ async def last_week(get: Callable[[str], Awaitable]) -> dict:
             f"/reports/sales?date_from={before}&date_to={monday - timedelta(days=1)}"
         )
         previous = float(report["total_revenue"])
-    items = await get(f"/reports/top-items?date_from={monday}&date_to={sunday}&limit=5")
+    items = await get(f"/reports/top-items?date_from={monday}&date_to={sunday}&limit=10")
     by_day = {row["key"]: row for row in sales["rows"]}
     days = []
     for n in range(7):

@@ -68,7 +68,7 @@ const view = computed(() => {
             :disabled="disabled"
             aria-label="Ask about the best sellers"
             title="Ask about the best sellers"
-            @click="$emit('ask', `What were the top 5 items ${view.when}?`)"
+            @click="$emit('ask', `What were the top 10 items ${view.when}?`)"
           >
             <ArrowUpRight aria-hidden="true" />
           </button>
@@ -265,8 +265,8 @@ header svg {
 button:disabled {
   opacity: 0.6;
 }
-/* A laptop's height: all four blocks without scrolling. */
-@media (width >= 80rem) and (height < 58rem) {
+/* All four blocks without scrolling, from a laptop's height up. */
+@media (width >= 80rem) and (height < 73rem) {
   .panel {
     gap: 0.625rem;
   }
@@ -277,7 +277,7 @@ button:disabled {
     font-size: 0.9375rem;
   }
   .revenue-tile {
-    flex-basis: 15rem;
+    flex-basis: 14rem;
   }
   .week {
     min-height: 6rem;

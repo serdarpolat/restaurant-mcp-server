@@ -53,9 +53,7 @@ async function run(what: 'check' | 'import') {
 
 <template>
   <section class="setting">
-    <h2 class="text-lg font-bold">
-      Use your own data
-    </h2>
+    <h2 class="text-lg font-bold">Use your own data</h2>
     <p class="max-w-prose">
       Export your menu and orders from your POS as three CSV files. Your own files need the column
       names of the examples.
@@ -65,48 +63,55 @@ async function run(what: 'check' | 'import') {
       model you chose, so write a customer number instead of a name if you use a cloud provider.
     </p>
 
-    <div class="mt-5 divide-y rounded-2xl border">
-      <div
-        v-for="file in FILES"
-        :key="file.kind"
-        class="relative grid gap-x-4 gap-y-3 p-4 has-focus-visible:outline-2 sm:grid-cols-[1fr_auto] sm:items-center"
-        :class="[over === file.kind && 'bg-accent', (busy || making) && 'opacity-60']"
-        @dragenter="over = file.kind"
-        @dragleave="over = null"
-        @drop="over = null"
-      >
-        <div class="min-w-0">
-        <label :for="`file-${file.kind}`" class="font-semibold">{{ file.label }}</label>
-        <p class="text-sm text-muted-foreground">
-          {{ file.hint }}
-          <a
-            :href="`/examples/${file.kind}.csv`"
-            :download="`${file.kind}.csv`"
-            class="relative z-10 underline underline-offset-4 hover:text-foreground"
-            >Download an example</a
-          >
-        </p>
-        </div>
-        <p
-          class="flex min-w-0 items-center gap-2 text-sm sm:max-w-56"
-          :class="chosen[file.kind] ? 'font-medium' : 'text-muted-foreground'"
+    <!-- Side by side when there is room: three places to fill, in the order of the files. -->
+    <div class="files-box mt-6">
+      <div class="files">
+        <div
+          v-for="file in FILES"
+          :key="file.kind"
+          class="drop"
+          :class="{
+            over: over === file.kind,
+            filled: chosen[file.kind],
+            idle: busy || making,
+          }"
+          @dragenter="over = file.kind"
+          @dragleave="over = null"
+          @drop="over = null"
         >
           <component
             :is="chosen[file.kind] ? FileCheck : Upload"
-            class="size-4 shrink-0"
-            :class="chosen[file.kind] && 'text-mark'"
+            class="size-8 shrink-0"
             aria-hidden="true"
           />
-          <span class="truncate">{{ chosen[file.kind]?.name ?? 'Choose or drop a file' }}</span>
-        </p>
-        <input
-          :id="`file-${file.kind}`"
-          type="file"
-          accept=".csv,.txt,text/csv"
-          :disabled="!!busy || making"
-          class="absolute inset-0 cursor-pointer opacity-0 disabled:cursor-default"
-          @change="choose(file.kind, $event)"
-        />
+          <div class="min-w-0">
+            <label :for="`file-${file.kind}`" class="text-xl font-bold">{{ file.label }}</label>
+            <p class="hint mt-1 text-sm">{{ file.hint }}</p>
+          </div>
+          <div class="action min-w-0">
+            <p v-if="chosen[file.kind]" class="font-semibold break-words">
+              {{ chosen[file.kind]!.name }}
+            </p>
+            <p class="flex flex-wrap items-center gap-x-3 gap-y-2">
+              <span class="choose">{{ chosen[file.kind] ? 'Replace' : 'Choose file' }}</span>
+              <span v-if="!chosen[file.kind]" class="font-medium">or drop it here</span>
+            </p>
+          </div>
+          <a
+            :href="`/examples/${file.kind}.csv`"
+            :download="`${file.kind}.csv`"
+            class="relative z-10 w-fit text-sm underline underline-offset-4"
+            >Download an example</a
+          >
+          <input
+            :id="`file-${file.kind}`"
+            type="file"
+            accept=".csv,.txt,text/csv"
+            :disabled="!!busy || making"
+            class="absolute inset-0 cursor-pointer opacity-0 disabled:cursor-default"
+            @change="choose(file.kind, $event)"
+          />
+        </div>
       </div>
     </div>
 
@@ -156,11 +161,12 @@ async function run(what: 'check' | 'import') {
           {{ number.format(report.order_lines) }} lines and
           {{ number.format(report.menu_items) }} menu items, from
           {{ localDate(report.first_order!) }} to {{ localDate(report.last_order!) }}. Paid sales:
-          <strong>{{ number.format(report.revenue!) }}</strong
-          >.
+          <strong>{{ number.format(report.revenue!) }}</strong>.
         </p>
         <ul v-if="report.warnings.length || ignored.length" class="mt-3 list-disc space-y-1 pl-5">
-          <li v-for="warning in report.warnings" :key="warning">{{ warning }}</li>
+          <li v-for="warning in report.warnings" :key="warning">
+            {{ warning }}
+          </li>
           <li v-for="columns in ignored" :key="columns">Columns not used. {{ columns }}</li>
         </ul>
         <details class="mt-3">
@@ -170,8 +176,8 @@ async function run(what: 'check' | 'import') {
           </ul>
         </details>
         <p class="mt-4">
-          {{ status?.own_data ? 'The data you imported before' : 'The demo data' }} is deleted,
-          including orders made in the chat. This cannot be undone.
+          {{ status?.own_data ? 'The data you imported before' : 'The demo data' }}
+          is deleted, including orders made in the chat. This cannot be undone.
         </p>
         <div class="mt-4 flex flex-wrap gap-2">
           <Button :disabled="!!busy || making" @click="run('import')">
@@ -184,3 +190,77 @@ async function run(what: 'check' | 'import') {
     </div>
   </section>
 </template>
+
+<style scoped>
+.files-box {
+  container-type: inline-size;
+}
+.files {
+  display: grid;
+  gap: 0.75rem;
+}
+/* Three or one: two and one would leave a hole. */
+@container (width >= 38rem) {
+  .files {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+.drop {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 0.875rem;
+  padding: 1.25rem;
+  border: 2px dashed var(--mark);
+  border-radius: 1.25rem;
+  background: var(--background);
+  transition: background-color 150ms;
+}
+.hint {
+  color: var(--muted-foreground);
+}
+/* The buttons of the three boxes stand on one line, however long the hints are. */
+.action {
+  display: grid;
+  gap: 0.75rem;
+  margin-top: auto;
+}
+.choose {
+  padding: 0.5rem 1rem;
+  border-radius: 0.75rem;
+  background: var(--primary);
+  color: var(--primary-foreground);
+  font-weight: 600;
+}
+.drop:not(.idle):hover .choose {
+  background: var(--primary-hover);
+}
+.drop.over {
+  border-style: solid;
+  background: color-mix(in srgb, var(--yellow) 22%, var(--background));
+}
+/* A file dropped on the link would open in the browser. */
+.drop.over a {
+  pointer-events: none;
+}
+.drop.filled {
+  border: 2px solid var(--mint);
+  background: var(--mint);
+  color: var(--mint-ink);
+}
+.filled .hint {
+  color: inherit;
+}
+.filled .choose,
+.drop.filled:not(.idle):hover .choose {
+  background: var(--mint-ink);
+  color: var(--mint);
+}
+.drop:has(input:focus-visible) {
+  outline: 3px solid var(--ring);
+  outline-offset: 3px;
+}
+.idle {
+  opacity: 0.6;
+}
+</style>
