@@ -1,4 +1,4 @@
-"""A restaurant's own menu and orders, from CSV files.
+"""A restaurant's own menu and orders, from Excel, CSV or JSON files.
 
 Every problem is reported with its file, row and column, all of them at once, and nothing is
 saved while there is one: a half-right import would give wrong figures without a sign of it.
@@ -13,7 +13,7 @@ import re
 from collections import Counter
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from decimal import Decimal, InvalidOperation
 from typing import Any
 
@@ -26,7 +26,7 @@ from pos_api.db.database import RESTAURANT_TZ, create_db_and_tables
 from pos_api.errors import Invalid
 from pos_api.schemas import ImportProblem, ImportReport, ImportRequest, ImportSource
 from pos_api.services.recorded import GAPS
-from pos_api.services.tables import Unreadable, key, open_table
+from pos_api.services.tables import Cell, Unreadable, key, open_table, shown
 from pos_api.timeutil import now, to_local
 
 MAX_PROBLEMS = 50
@@ -129,8 +129,12 @@ class Unclear(ValueError):
 # --------------------------------------------------------------------------- #
 
 
-def number(text: str) -> Decimal:
+def number(text: Cell) -> Decimal:
     """1234.5, 1,234.50, 1.234,50 or 12,5; a currency sign is ignored."""
+    if isinstance(text, Decimal):
+        return text
+    if isinstance(text, date):
+        raise Unclear(f"'{shown(text)}' is a date, not a number.")
     raw = re.sub(r"[\s\u00a0₺$€£]|TRY|TL", "", text, flags=re.IGNORECASE)
     dot, comma = raw.rfind("."), raw.rfind(",")
     if dot >= 0 and comma >= 0:
@@ -155,25 +159,27 @@ def number(text: str) -> Decimal:
         raise Unclear(f"'{text}' is not a number.") from None
 
 
-def amount(text: str) -> Decimal:
+def amount(text: Cell) -> Decimal:
     value = number(text)
     if value < 0:
-        raise Unclear(f"'{text}' is negative.")
+        raise Unclear(f"'{shown(text)}' is negative.")
     if value > MAX_AMOUNT:
-        raise Unclear(f"'{text}' is too large.")
+        raise Unclear(f"'{shown(text)}' is too large.")
     return value.quantize(Decimal("0.01"))
 
 
-def count(text: str) -> int:
+def count(text: Cell) -> int:
     value = number(text)
     if value != value.to_integral_value() or not 1 <= value <= 100_000:
-        raise Unclear(f"'{text}' must be a whole number from 1.")
+        raise Unclear(f"'{shown(text)}' must be a whole number from 1.")
     return int(value)
 
 
-def moment(text: str) -> datetime:
+def moment(cell: Cell) -> datetime:
     """Local time of the restaurant, unless the text carries its own offset."""
-    raw = text.strip()
+    text = raw = shown(cell)
+    if isinstance(cell, datetime):
+        return _checked(cell, text)
     if "/" in raw:
         raise Unclear(f"'{text}': day and month could be swapped. Write YYYY-MM-DD HH:MM.")
     value = None
@@ -192,6 +198,10 @@ def moment(text: str) -> datetime:
                 continue
     if value is None:
         raise Unclear(f"'{text}' is not a date with a time. Write YYYY-MM-DD HH:MM.")
+    return _checked(value, text)
+
+
+def _checked(value: datetime, text: str) -> datetime:
     if value.tzinfo is None:
         value = value.replace(tzinfo=RESTAURANT_TZ)
     if value.year < 2000:
@@ -201,8 +211,9 @@ def moment(text: str) -> datetime:
     return value.astimezone(UTC).replace(microsecond=0)
 
 
-def choice(field: str) -> Callable[[str], Any]:
-    def read(text: str) -> Any:
+def choice(field: str) -> Callable[[Cell], Any]:
+    def read(cell: Cell) -> Any:
+        text = shown(cell)
         if key(text) not in ACCEPTED[field]:
             raise Unclear(f"'{text}' is not one of: {', '.join(_named(field))}.")
         return ACCEPTED[field][key(text)]
@@ -210,11 +221,11 @@ def choice(field: str) -> Callable[[str], Any]:
     return read
 
 
-def words(text: str) -> str:
-    return " ".join(text.split())[:200]
+def words(cell: Cell) -> str:
+    return " ".join(shown(cell).split())[:200]
 
 
-READERS: dict[str, Callable[[str], Any]] = {
+READERS: dict[str, Callable[[Cell], Any]] = {
     "price": amount,
     "opened_at": moment,
     "closed_at": moment,
@@ -250,13 +261,14 @@ def exact_columns(kind: str, names: list[str]) -> dict[str, str]:
 
 @dataclass(eq=False)
 class Source:
-    """One file in one of the three boxes."""
+    """One file, or one sheet of a workbook, in one of the three boxes."""
 
     kind: str
     name: str
     content: bytes
     columns: dict[str, str] = field(default_factory=dict)  # ours -> the file's; none: by name
     every: dict[str, str] = field(default_factory=dict)  # ours -> one value for all rows
+    sheet: str | None = None
 
 
 def sources(request: ImportRequest) -> list[Source]:
@@ -264,7 +276,8 @@ def sources(request: ImportRequest) -> list[Source]:
         if s.file >= len(request.files):
             raise Invalid(f"{kind}: there is no file {s.file}.")
         file = request.files[s.file]
-        return Source(kind, file.name, file.content, s.columns, s.every)
+        name = file.name if s.sheet is None else f"{file.name} › {s.sheet}"
+        return Source(kind, name, file.content, s.columns, s.every, s.sheet)
 
     return [source(kind, s) for kind in FILES for s in getattr(request, kind)]
 
@@ -326,7 +339,7 @@ class Import:
             total = 0
             columns: dict[str, str] = {}
             try:
-                names, cells_of = open_table(source.content)
+                names, cells_of = open_table(source.content, source.sheet)
                 columns = self._match(source, names)
                 if columns is None:
                     continue
@@ -399,18 +412,18 @@ class Import:
         return columns if self.problem_count == before else None
 
     def _row(
-        self, place: "Place", cells: list[str], width: int, at: dict[str, int]
+        self, place: "Place", cells: list[Cell], width: int, at: dict[str, int]
     ) -> dict[str, Any] | None:
         kind = place.source.kind
-        if any(c.strip() for c in cells[width:]):
+        if any(shown(c) for c in cells[width:]):
             message = "More values than columns. Put text with a separator in quotes."
             self.problem(kind, message, place.source.name, place.line)
             return None
         row: dict[str, Any] = dict.fromkeys(FILES[kind]["required"] + FILES[kind]["optional"])
         good = True
         for column, index in at.items():
-            text = cells[index].strip() if index < len(cells) else ""
-            if not text:
+            cell = cells[index] if index < len(cells) else ""
+            if not (text := shown(cell)):
                 if column in FILES[kind]["required"]:
                     self.at(place, column, "Empty.")
                     good = False
@@ -420,7 +433,7 @@ class Import:
                 row[column] = words_here[word]
                 continue
             try:
-                row[column] = READERS.get(column, words)(text)
+                row[column] = READERS.get(column, words)(cell)
             except Unclear as exc:
                 self.at(place, column, str(exc))
                 good = False

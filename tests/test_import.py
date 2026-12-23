@@ -4,10 +4,13 @@ import base64
 import csv
 import io
 import json
+import zipfile
+from datetime import date, datetime
 from decimal import Decimal
 from pathlib import Path
 
 import httpx
+import openpyxl
 import pytest
 from mcp.client import Client
 from sqlalchemy import text
@@ -18,6 +21,7 @@ from pos_api.db.seed import ensure_demo_data
 from pos_api.services import importer
 from pos_api.services.analytics import Data
 from pos_api.services.importer import Unclear, moment, number
+from pos_api.services.tables import Unreadable, open_table
 from pos_mcp.server import mcp
 from pos_web.app import create_app
 
@@ -379,8 +383,9 @@ LINE_COLUMNS = {
 }
 
 
-def look(client, kind: str, file: str | bytes) -> dict:
-    answer = client.post("/data/import/look", json={"kind": kind, "content": encoded(file)})
+def look(client, kind: str, file: str | bytes, sheet: str | None = None) -> dict:
+    body = {"kind": kind, "content": encoded(file), "sheet": sheet}
+    answer = client.post("/data/import/look", json=body)
     assert answer.status_code == 200, answer.text
     return answer.json()
 
@@ -597,3 +602,236 @@ async def test_the_web_app_limits_the_size(pos_api, monkeypatch):
     async with httpx.AsyncClient(transport=transport, base_url="http://localhost") as http:
         answer = await http.post("/api/data/import/check", json=pack())
         assert answer.status_code == 422 and "144 MB" in answer.json()["detail"]
+
+
+# --------------------------------------------------------------------------- #
+# Excel and JSON
+# --------------------------------------------------------------------------- #
+
+XLS = (Path(__file__).parent / "files" / "pos.xls").read_bytes()  # by make_xls.py beside it
+
+
+def xlsx(formats: dict[str, str] | None = None, **sheets: list[list]) -> bytes:
+    """`formats`: how a cell is shown, by its place in any sheet ("B2")."""
+    book = openpyxl.Workbook()
+    book.remove(book.active)
+    for name, rows in sheets.items():
+        sheet = book.create_sheet(name)
+        for row in rows:
+            sheet.append(row)
+        for place, shown_as in (formats or {}).items():
+            sheet[place].number_format = shown_as
+    out = io.BytesIO()
+    book.save(out)
+    return out.getvalue()
+
+
+def cells(file: bytes, sheet: str | None = None) -> list:
+    return [row for _, row in open_table(file, sheet)[1]]
+
+
+MENU_SHEET = [["item", "category", "price"], ["Tea", "Drinks", 20], ["Soup", "Starters", 80]]
+ORDERS_SHEET = [
+    ["order_id", "opened_at", "channel"],
+    [1, datetime(2026, 1, 5, 12, 0), "dine_in"],
+    [2, datetime(2026, 1, 6, 19, 30), "delivery"],
+]
+LINES_SHEET = [
+    ["order_id", "item", "quantity", "unit_price"],
+    [1, "Tea", 2, 20],
+    [1, "Soup", 1, 80],
+    [2, "Soup", 3, 80],
+]
+
+
+def test_excel_files_are_imported(client):
+    report = send(
+        client,
+        menu=xlsx(a=MENU_SHEET),
+        orders=xlsx(a=ORDERS_SHEET, empty=[]),  # an empty sheet is no choice
+        order_lines=xlsx(a=LINES_SHEET),
+    )
+    assert report["ok"], report["problems"]
+    assert report["revenue"] == 360 and report["first_order"].startswith("2026-01-05T12:00")
+
+
+def test_excel_cells_are_read_as_what_they_are():
+    rows = [
+        ["a", "b"],
+        [datetime(2026, 4, 3, 12, 0), 1234],  # as text both could be read in two ways
+        [date(2026, 4, 3), 0.1],
+        [0.1 + 0.2, True],
+        [None, None],
+        [20481.0, " x "],
+    ]
+    formats = {"A2": "DD/MM/YYYY HH:MM", "A3": "DD/MM/YYYY", "B2": "#,##0", "B3": "0%"}
+    assert list(open_table(xlsx(formats, s=rows))[1]) == [
+        (2, [datetime(2026, 4, 3, 12, 0), Decimal(1234)]),
+        (3, [date(2026, 4, 3), "10%"]),
+        (4, [Decimal("0.3"), "yes"]),
+        (6, [Decimal(20481), " x "]),
+    ]
+
+
+def test_typed_cells_are_checked_too():
+    assert number(Decimal("1.234")) == Decimal("1.234")
+    assert moment(datetime(2026, 1, 5, 12)).isoformat() == "2026-01-05T09:00:00+00:00"
+    for read, cell in (
+        (moment, date(2026, 1, 5)),  # no time
+        (moment, Decimal(46027)),
+        (moment, datetime(2999, 1, 1, 10)),
+        (number, datetime(2026, 1, 5, 12)),  # Excel makes dates of numbers
+        (number, "10%"),
+    ):
+        with pytest.raises(Unclear):
+            read(cell)
+
+
+def test_old_excel_files():
+    assert cells(XLS, "Checks") == [
+        [Decimal(1), datetime(2026, 4, 3, 12, 0), "To Go", "yes"],
+        [Decimal(2), datetime(2026, 4, 3, 19, 30), "Table", "no"],
+    ]
+    assert cells(XLS, "Odd") == [[date(2026, 4, 3), "10%"]]
+    assert cells(XLS, "Products")[1] == ["Soup", "Starters", Decimal("80.5")]
+
+
+def test_one_workbook_for_everything(client):
+    seen = look(client, "menu", XLS)
+    assert seen["columns"] == [] and [
+        (s["name"], s["rows"], s["kind"]) for s in seen["sheets"]
+    ] == [
+        ("Products", 2, "menu"),
+        ("Checks", 2, "orders"),
+        ("Check Items", 2, "order_lines"),
+        ("Odd", 1, None),
+    ]
+    body: dict = {"files": [{"name": "pos.xls", "content": encoded(XLS)}], "words": {}}
+    body["words"]["channel"] = {"To Go": "pickup", "Table": "dine_in"}
+    for sheet in seen["sheets"][:3]:
+        columns = look(client, sheet["kind"], XLS, sheet["name"])["matches"]
+        body[sheet["kind"]] = [{"file": 0, "sheet": sheet["name"], "columns": columns}]
+    report = client.post("/data/import", params={"check": False}, json=body).json()
+    assert report["ok"], report["problems"]
+    assert report["revenue"] == 120.5
+    body["words"] = {}
+    problem = client.post("/data/import", json=body).json()["problems"][0]
+    assert (problem["file"], problem["row"]) == ("pos.xls › Checks", 2)
+
+
+def test_what_a_sheet_probably_holds(client):
+    def kinds(**sheets) -> dict:
+        found = look(client, "menu", xlsx(**sheets))["sheets"]
+        return {s["name"]: s["kind"] for s in found}
+
+    ours = {"M": MENU_SHEET, "O": ORDERS_SHEET, "L": LINES_SHEET}
+    notes = [["Notes"], ["Closed on Monday"]]
+    expected = {"M": "menu", "O": "orders", "L": "order_lines"}
+    assert kinds(**ours, Notes=notes) == {**expected, "Notes": "none"}
+    checks = [["Check No", "Open Time", "Order Type"], [1, "x", "y"]]
+    payments = [["Check No", "Date", "Amount"], [1, "x", 5]]
+    assert kinds(Checks=checks, Payments=payments, Notes=notes) == {
+        "Checks": "orders",
+        "Payments": None,  # it has an order number and a date too
+        "Notes": None,
+    }
+
+
+def test_a_workbook_with_several_sheets_needs_a_choice(client):
+    book = xlsx(a=MENU_SHEET, b=MENU_SHEET)
+    assert "Choose one of the sheets: a, b" in send(client, menu=book)["problems"][0]["message"]
+    with pytest.raises(Unreadable, match="no sheet 'c'"):
+        open_table(book, "c")
+
+
+def test_a_table_below_empty_rows_keeps_its_row_numbers():
+    assert list(open_table(xlsx(s=[[], [], ["a"], [1]]))[1]) == [(4, [Decimal(1)])]
+
+
+def without_results(book: bytes, cell: bytes) -> bytes:
+    """The workbook with this cell written as other programs write it."""
+    out = io.BytesIO()
+    with zipfile.ZipFile(io.BytesIO(book)) as old, zipfile.ZipFile(out, "w") as new:
+        for name in old.namelist():
+            part = old.read(name)
+            if name.endswith("sheet1.xml"):
+                start = part.index(b'<c r="A2"')
+                part = part[:start] + cell + part[part.index(b"</c>", start) + 4 :]
+            new.writestr(name, part)
+    return out.getvalue()
+
+
+def test_a_formula_needs_its_result():
+    book = xlsx(s=[["a", "b"], ["=1+1", 5]])
+    with pytest.raises(Unreadable, match="formulas without a result"):
+        cells(book)
+    with pytest.raises(Unreadable, match="formulas without a result"):
+        cells(without_results(book, b'<c r="A2" s="0"><f>1+1</f></c>'))
+    done = without_results(book, b'<c r="A2"><f>1+1</f><v>2</v></c>')
+    assert cells(done) == [[Decimal(2), Decimal(5)]]
+    empty = without_results(book, b'<c r="A2" t="str"><f>""</f><v></v></c>')
+    assert cells(empty) == [["", Decimal(5)]]
+
+
+def test_a_wrong_sheet_size_loses_no_rows():
+    book = xlsx(s=[["a", "b"], [1, 2], [3, 4]])
+    out = io.BytesIO()
+    with zipfile.ZipFile(io.BytesIO(book)) as old, zipfile.ZipFile(out, "w") as new:
+        for name in old.namelist():
+            new.writestr(name, old.read(name).replace(b'ref="A1:B3"', b'ref="A1"'))
+    assert len(cells(out.getvalue())) == 2 and len(cells(out.getvalue())[0]) == 2
+
+
+def zipped(name: str) -> bytes:
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w") as archive:
+        archive.writestr(name, "x")
+    return out.getvalue()
+
+
+@pytest.mark.parametrize(
+    ("file", "said"),
+    [
+        (b"<html><table><tr><td>item</td></tr></table></html>", "web page"),
+        (b'\xef\xbb\xbf\n <?xml version="1.0"?><Workbook/>', "web page or XML"),
+        (zipped("content.xml"), "not an .xlsx"),
+        (zipped("xl/workbook.xml"), "cannot be read"),
+        (b"PK\x03\x04 broken", "cannot be read"),
+        (b"\xd0\xcf\x11\xe0 broken", "cannot be read"),
+        (b"\xd0\xcf\x11\xe0" + "EncryptedPackage".encode("utf-16-le"), "password"),
+        (b"\x89PNG\0\0", "not an Excel, CSV or JSON"),
+        (b'{"item": "Tea"}', "another shape"),
+        (b"[1, 2]", "another shape"),
+        (b'[{"item": "Tea", "price": NaN}]', "NaN"),
+        (b'[{"item": "Tea",}]', "cannot be read"),
+        (b'[{"item": "Tea", "item": "Soup"}]', "same name twice"),
+        (b'[{"item": "Tea", "category": "Hot", "price": [1]}]', "Rows inside rows"),
+    ],
+)
+def test_files_that_cannot_be_read(client, file, said):
+    assert said in look(client, "menu", file)["error"]
+    assert said in send(client, menu=file)["problems"][0]["message"]
+
+
+def test_a_csv_named_xls_is_read(client):
+    assert send(client, menu={"menu.xls": MENU})["ok"]
+
+
+def test_json_files_are_imported(client):
+    menu = [
+        {"item": "Tea", "category": "Drinks", "price": 20},
+        {"item": "Soup", "category": "Starters", "price": 80.0, "active": True},
+    ]
+    report = send(client, menu=json.dumps(menu), order_lines=json.dumps(as_objects(LINES_SHEET)))
+    assert report["ok"] and report["revenue"] == 360
+    menu[1]["price"] = None
+    problem = send(client, menu=json.dumps(menu))["problems"][0]
+    assert (problem["row"], problem["column"], problem["message"]) == (2, "price", "Empty.")
+
+
+def as_objects(rows: list[list]) -> list[dict]:
+    return [dict(zip(rows[0], row, strict=True)) for row in rows[1:]]
+
+
+def test_a_csv_may_start_with_a_bracket():
+    assert open_table(b"[item],[price]\nTea,20\n")[0] == ["[item]", "[price]"]

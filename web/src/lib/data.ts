@@ -94,8 +94,8 @@ async function base64(file: File): Promise<string> {
 }
 
 /** What the columns of a file are called and hold. */
-export const lookAt = async (kind: FileKind, file: File): Promise<Look> =>
-  call('POST', 'data/import/look', { kind, content: await base64(file) })
+export const lookAt = async (kind: FileKind, file: File, sheet: string | null): Promise<Look> =>
+  call('POST', 'data/import/look', { kind, sheet, content: await base64(file) })
 
 async function send(path: string, files: File[], how: How): Promise<ImportReport> {
   if (files.reduce((sum, file) => sum + file.size, 0) > 144 * MB)

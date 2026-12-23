@@ -375,6 +375,7 @@ class ImportSource(BaseModel):
     file: int = Field(ge=0)  # its place in `files`
     columns: dict[str, str] = {}  # our column -> the file's column
     every: dict[str, str] = {}  # our column -> the value of all rows, e.g. channel: pickup
+    sheet: str | None = None  # needed when a workbook has several
 
 
 class ImportRequest(BaseModel):
@@ -389,6 +390,7 @@ class ImportRequest(BaseModel):
 class LookRequest(BaseModel):
     kind: ImportKind
     content: Base64Bytes
+    sheet: str | None = None
 
 
 class FileField(BaseModel):
@@ -413,8 +415,17 @@ class FileColumn(BaseModel):
     words: list[FileWord] | None  # None: too many different ones
 
 
+class FileSheet(BaseModel):
+    name: str
+    rows: int
+    # What it probably holds; "none" for a sheet beside others that use our names.
+    kind: ImportKind | Literal["none"] | None
+
+
 class FileLook(BaseModel):
     error: str | None
+    # Several sheets: each has to be looked at on its own, and nothing else is filled in.
+    sheets: list[FileSheet] = []
     rows: int
     fields: list[FileField]
     columns: list[FileColumn]
@@ -425,7 +436,7 @@ class FileLook(BaseModel):
 class ImportProblem(BaseModel):
     kind: ImportKind
     file: str | None
-    row: int | None  # line in the file, the header is 1
+    row: int | None  # line in the file, the header is 1; in JSON, the place in the list
     column: str | None  # our name
     their_column: str | None  # the file's name, if it is another one
     message: str

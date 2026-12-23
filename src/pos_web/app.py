@@ -80,6 +80,7 @@ class ImportRequest(BaseModel):
 
 class LookRequest(BaseModel):
     kind: str
+    sheet: str | None = None
     content: str = Field(max_length=MAX_FILE)
 
 
