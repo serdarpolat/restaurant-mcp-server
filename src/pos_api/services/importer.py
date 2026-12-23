@@ -13,7 +13,7 @@ import re
 from collections import Counter
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal, InvalidOperation
 from typing import Any
 
@@ -31,6 +31,7 @@ from pos_api.timeutil import now, to_local
 
 MAX_PROBLEMS = 50
 MAX_AMOUNT = Decimal("99999999.99")  # what the database columns hold
+LONGEST = timedelta(hours=12)  # an order that closed "the next day" is not open for longer
 MAX_ID = 2**53  # beyond this, JSON readers round
 
 FILES = {
@@ -197,6 +198,8 @@ def moment(cell: Cell) -> datetime:
             except ValueError:
                 continue
     if value is None:
+        if holds(cell) == "date":
+            raise Unclear(f"'{text}' has no time. Write YYYY-MM-DD HH:MM.")
         raise Unclear(f"'{text}' is not a date with a time. Write YYYY-MM-DD HH:MM.")
     return _checked(value, text)
 
@@ -209,6 +212,63 @@ def _checked(value: datetime, text: str) -> datetime:
     if value > now():
         raise Unclear(f"'{text}' is in the future.")
     return value.astimezone(UTC).replace(microsecond=0)
+
+
+_DAY = r"(\d{4}-\d{1,2}-\d{1,2}|\d{1,2}[./-]\d{1,2}[./-]\d{2,4})"
+_CLOCK = re.compile(r"(\d{1,2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?(?:\s*([ap])\.?m\.?)?", re.IGNORECASE)
+
+
+def day(cell: Cell) -> date:
+    """A date whose time is in another column. 00:00 is what some programs add to it."""
+    text = shown(cell)
+    if isinstance(cell, datetime):
+        value, rest = cell.date(), cell.time() != time()
+    elif isinstance(cell, date):
+        return cell
+    else:
+        if "/" in text:
+            raise Unclear(f"'{text}': day and month could be swapped. Write YYYY-MM-DD.")
+        written, _, clock = text.replace("T", " ").partition(" ")
+        value = None
+        for pattern in ("%Y-%m-%d", "%d.%m.%Y"):
+            try:
+                value = datetime.strptime(written, pattern).date()
+            except ValueError:
+                continue
+        if value is None:
+            raise Unclear(f"'{text}' is not a date. Write YYYY-MM-DD.")
+        rest = bool(clock) and at_clock(clock) != time()
+    if rest:
+        raise Unclear(f"'{text}' has a time already, and there is a column for the time too.")
+    return value
+
+
+def at_clock(cell: Cell) -> time:
+    """19:30, 19:30:15 or 7:30 PM."""
+    text = shown(cell)
+    if match := _CLOCK.fullmatch(text):
+        hour, minute, second = (int(n or 0) for n in match.groups()[:3])
+        if half := match[4]:
+            hour = hour % 12 + (12 if half in "pP" else 0) if 1 <= hour <= 12 else 99
+        if hour < 24 and minute < 60 and second < 60:
+            return time(hour, minute, second)
+    raise Unclear(f"'{text}' is not a time. Write HH:MM.")
+
+
+def holds(cell: Cell) -> str | None:
+    """ "date", "midnight" (a date with 00:00) or "time"; None for all else."""
+    if isinstance(cell, datetime):
+        return "midnight" if cell.time() == time() else None
+    if isinstance(cell, date):
+        return "date"
+    if not isinstance(cell, str):
+        return None
+    text = cell.strip()
+    if _CLOCK.fullmatch(text):
+        return "time"
+    if re.fullmatch(_DAY, text):
+        return "date"
+    return "midnight" if re.fullmatch(_DAY + r"[ T]0?0:00(:00(\.0+)?)?", text) else None
 
 
 def choice(field: str) -> Callable[[Cell], Any]:
@@ -269,6 +329,14 @@ class Source:
     columns: dict[str, str] = field(default_factory=dict)  # ours -> the file's; none: by name
     every: dict[str, str] = field(default_factory=dict)  # ours -> one value for all rows
     sheet: str | None = None
+    times: dict[str, str] = field(default_factory=dict)  # ours -> the file's column with the time
+    next_day: bool = False
+
+    @property
+    def one_day(self) -> bool:
+        """The day of opening is also that of closing."""
+        day_of = self.columns.get
+        return "closed_at" in self.times and day_of("closed_at") == day_of("opened_at")
 
 
 def sources(request: ImportRequest) -> list[Source]:
@@ -277,7 +345,7 @@ def sources(request: ImportRequest) -> list[Source]:
             raise Invalid(f"{kind}: there is no file {s.file}.")
         file = request.files[s.file]
         name = file.name if s.sheet is None else f"{file.name} › {s.sheet}"
-        return Source(kind, name, file.content, s.columns, s.every, s.sheet)
+        return Source(kind, name, file.content, s.columns, s.every, s.sheet, s.times, s.next_day)
 
     return [source(kind, s) for kind in FILES for s in getattr(request, kind)]
 
@@ -294,6 +362,7 @@ class Import:
     menu: dict[str, dict[str, Any]] = field(default_factory=dict)  # by folded name
     orders: dict[str, dict[str, Any]] = field(default_factory=dict)  # by the file's order_id
     line_count: int = 0
+    next_day: list[str] = field(default_factory=list)  # orders that closed after midnight
     words: dict[str, dict[str, Any]] = field(default_factory=dict)  # our column -> key -> value
 
     def problem(
@@ -344,11 +413,15 @@ class Import:
                 if columns is None:
                     continue
                 at = {ours: names.index(theirs) for ours, theirs in columns.items()}
+                clock_at = {ours: names.index(theirs) for ours, theirs in source.times.items()}
+                too_early: list[tuple[int, str]] = []
                 every = {c: _named(c)[v] for c, v in source.every.items()}
                 for line, cells in cells_of:
                     total += 1
                     place = Place(source, line, columns)
                     row = self._row(place, cells, len(names), at)
+                    if clock_at and row is not None:
+                        row = self._with_times(place, cells, at, clock_at, row, too_early)
                     if row:
                         row.update(every)
                         filled.update(k for k, v in row.items() if v is not None)
@@ -356,6 +429,18 @@ class Import:
             except Unreadable as exc:
                 self.problem(kind, str(exc), source.name, exc.row)
                 continue
+            if too_early:
+                line, example = too_early[0]
+                n = len(too_early)
+                self.problem(
+                    kind,
+                    f"{n} {'order closes' if n == 1 else 'orders close'} before the opening time, "
+                    f"e.g. {example}. If that was after midnight, say so at 'Closed at'.",
+                    source.name,
+                    line,
+                    "closed_at",
+                    source.times["closed_at"],
+                )
             if not total:
                 self.problem(kind, "The file has no rows.", source.name)
             rows_with.update(dict.fromkeys(columns, total))
@@ -369,6 +454,13 @@ class Import:
                     self.warnings.append(f"{empty} of {total} orders have no status: read as paid.")
                 else:
                     self.warnings.append(f"{column} is empty in {empty} of {total} orders.")
+        if self.next_day and kind == "orders":
+            n = len(self.next_day)
+            self.warnings.append(
+                f"{n} {'order' if n == 1 else 'orders'} closed after midnight and "
+                f"{'is' if n == 1 else 'are'} read as closed on the next day, "
+                f"e.g. order {self.next_day[0]}."
+            )
         for column, without in lacking.items():
             if column in self.columns[kind]:
                 self.warnings.append(
@@ -394,9 +486,17 @@ class Import:
             raise Invalid(f"There is no column {', '.join(unknown)} to match.")
         if gone := [c for c in columns.values() if not c or c not in names]:
             self.problem(kind, f"The file has no column '{', '.join(gone)}'.", source.name, row=1)
-        for theirs, n in Counter(columns.values()).items():
+        for column, theirs in source.times.items():
+            if column not in ("opened_at", "closed_at") or column not in source.columns:
+                raise Invalid(f"{column} cannot have a column for the time.")
+            if theirs not in names or not theirs:
+                self.problem(kind, f"The file has no column '{theirs}'.", source.name, row=1)
+        used = [*columns.items(), *((f"the time of {c}", t) for c, t in source.times.items())]
+        if source.one_day:
+            used.remove(("closed_at", columns["closed_at"]))
+        for theirs, n in Counter(t for _, t in used).items():
             if n > 1:
-                same = " and ".join(c for c in columns if columns[c] == theirs)
+                same = " and ".join(c for c, t in used if t == theirs)
                 self.problem(kind, f"'{theirs}' is used for {same}.", source.name, row=1)
         lost = [c for c in required if c not in columns and c not in source.every]
         if lost and self.problem_count == before:
@@ -407,7 +507,8 @@ class Import:
                 row=1,
             )
         ignored = self.ignored.setdefault(kind, [])
-        ignored += [n for n in names if n and n not in columns.values() and n not in ignored]
+        taken = {*columns.values(), *source.times.values()}
+        ignored += [n for n in names if n and n not in taken and n not in ignored]
         self.columns[kind] |= {*columns, *source.every}
         return columns if self.problem_count == before else None
 
@@ -422,6 +523,8 @@ class Import:
         row: dict[str, Any] = dict.fromkeys(FILES[kind]["required"] + FILES[kind]["optional"])
         good = True
         for column, index in at.items():
+            if column in place.source.times:
+                continue  # with its time, in _with_times
             cell = cells[index] if index < len(cells) else ""
             if not (text := shown(cell)):
                 if column in FILES[kind]["required"]:
@@ -439,9 +542,79 @@ class Import:
                 good = False
         return row if good else None
 
-    def at(self, place: "Place", column: str | None, message: str) -> None:
+    def _with_times(
+        self,
+        place: "Place",
+        cells: list[Cell],
+        at: dict[str, int],
+        clock_at: dict[str, int],
+        row: dict[str, Any],
+        too_early: list[tuple[int, str]],
+    ) -> dict[str, Any] | None:
+        """The row with the moments whose day and time are in two columns."""
+        source = place.source
+
+        def part(column: str, index: int, theirs: str, read: Callable[[Cell], Any]) -> Any:
+            cell = cells[index] if index < len(cells) else ""
+            try:
+                if not shown(cell):
+                    raise Unclear("Empty.")
+                return read(cell)
+            except Unclear as exc:
+                self.at(place, column, str(exc), theirs)
+                return None
+
+        def empty(index: int) -> bool:
+            return index >= len(cells) or not shown(cells[index])
+
+        good = True
+        for column in ("opened_at", "closed_at"):
+            if column not in clock_at:
+                continue
+            one_day = column == "closed_at" and source.one_day
+            no_day = one_day or empty(at[column])
+            if column == "closed_at" and empty(clock_at[column]) and no_day:
+                continue  # not closed, or not known
+            clock = part(column, clock_at[column], source.times[column], at_clock)
+            if one_day:
+                opened = row["opened_at"]
+                on = opened and to_local(opened).date()
+            else:
+                on = part(column, at[column], source.columns[column], day)
+            if clock is None or on is None:
+                good = False
+                continue
+            local = datetime.combine(on, clock)
+            if one_day:
+                start = to_local(opened).replace(tzinfo=None)
+                if not local.second:  # 12:00 is not before 12:00:30
+                    start = start.replace(second=0)
+                if local < start:
+                    times = f"{start:%H:%M} to {local:%H:%M}"
+                    if not source.next_day:
+                        too_early.append((place.line, times))
+                        continue
+                    local += timedelta(days=1)
+                    if local - start > LONGEST:
+                        message = f"{times} would be more than 12 hours, up to the next day."
+                        self.at(place, column, message, source.times[column])
+                        good = False
+                        continue
+                    self.next_day.append(row["order_id"])
+                elif local == start:
+                    local = to_local(opened).replace(tzinfo=None)
+            try:
+                row[column] = _checked(local, f"{local:%Y-%m-%d %H:%M}")
+            except Unclear as exc:
+                self.at(place, column, str(exc))
+                good = False
+        return row if good else None
+
+    def at(
+        self, place: "Place", column: str | None, message: str, theirs: str | None = None
+    ) -> None:
         """A problem in one cell."""
-        theirs = place.columns.get(column) if column else None
+        theirs = theirs or (place.columns.get(column) if column else None)
         self.problem(place.source.kind, message, place.source.name, place.line, column, theirs)
 
     def in_two_files(

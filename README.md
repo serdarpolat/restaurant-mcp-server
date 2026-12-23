@@ -287,6 +287,12 @@ The Data page of the web chat replaces the demo data with your own menu and orde
   `.xlsx`. Workbooks with a password cannot be read.
 - **JSON:** a flat list of rows, `[{"item": "Tea", "category": "Drinks", "price": 20}]`. Orders with
   their lines inside them cannot be read yet.
+- **Date and time in two columns:** choose the date column at "Opened at" and the time column at
+  "Time" below it, and the same for "Closed at". `19:30`, `19:30:00` and `7:30 PM` are read. If the
+  file has one date for both, tick "Orders can close after midnight" when that happens: a closing
+  time before the opening time is then on the next day, at most 12 hours after opening. Without the
+  tick the check stops at such orders. The date must be the calendar day: if your POS keeps the
+  date of the evening for orders opened after midnight, they land a day early.
 - Times are the restaurant's local time: `2026-12-22 19:30` or `22.12.2026 19:30`. In CSV
   files, commas or semicolons, decimal commas and the encoding of Excel on Windows work.
 - The files are checked first. Every problem is listed with its file, row and column, and

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, useId, watch } from 'vue'
 import {
+  closesSameDay,
   columnProblem,
   type Field,
   type Group,
@@ -8,6 +9,8 @@ import {
   labelOf,
   meaningOf,
   openCount,
+  takesTime,
+  timeProblem,
   valueLabel,
   type Words,
   wordsOf,
@@ -22,6 +25,8 @@ const props = defineProps<{
 }>()
 const emit = defineEmits<{
   column: [group: Group, field: string, column: string, every: string]
+  time: [group: Group, field: string, column: string]
+  nextDay: [group: Group, nextDay: boolean]
   word: [field: string, word: string, value: string]
 }>()
 
@@ -56,8 +61,8 @@ function wordsBelow(group: Group, field: Field) {
   )
   return first === group && columnProblem(group, field) === null ? wordsOf(props.groups, field.name) : []
 }
-const examplesOf = (group: Group, field: string) =>
-  group.look.columns.find((c) => c.name === group.choice.columns[field])?.examples.join(', ')
+const examplesOf = (group: Group, column?: string) =>
+  group.look.columns.find((c) => c.name === column)?.examples.join(', ')
 
 function choose(group: Group, field: Field, event: Event) {
   const [kind, ...rest] = (event.target as HTMLSelectElement).value.split(':')
@@ -123,8 +128,52 @@ const chosen = ({ choice }: Group, { name }: Field) =>
               <span v-if="columnProblem(group, field)" class="text-foreground">
                 {{ columnProblem(group, field) }}
               </span>
-              <template v-else>{{ examplesOf(group, field.name) }}</template>
+              <template v-else>{{ examplesOf(group, group.choice.columns[field.name]) }}</template>
             </p>
+            <template v-if="takesTime(group, field.name)">
+              <label :for="`${id}-${g}-${field.name}-time`" class="second">
+                <span class="sr-only">{{ labelOf(field.name) }}: </span>Time
+              </label>
+              <select
+                :id="`${id}-${g}-${field.name}-time`"
+                :value="group.choice.times[field.name] ?? ''"
+                :disabled="disabled"
+                :class="{ need: timeProblem(group, field.name) !== null }"
+                :aria-describedby="`${id}-${g}-${field.name}-time-note`"
+                @change="
+                  emit('time', group, field.name, ($event.target as HTMLSelectElement).value)
+                "
+              >
+                <option value="">
+                  {{ timeProblem(group, field.name) === '' ? 'Choose the time…' : 'No other column' }}
+                </option>
+                <option v-for="column in group.look.columns" :key="column.name" :value="column.name">
+                  {{ column.name }}
+                </option>
+              </select>
+              <p :id="`${id}-${g}-${field.name}-time-note`" class="note tabular-nums">
+                <span v-if="timeProblem(group, field.name)" class="text-foreground">
+                  {{ timeProblem(group, field.name) }}
+                </span>
+                <template v-else>{{ examplesOf(group, group.choice.times[field.name]) }}</template>
+              </p>
+              <label v-if="field.name === 'closed_at' && closesSameDay(group)" class="wide">
+                <input
+                  type="checkbox"
+                  class="mt-1 size-4 shrink-0"
+                  :checked="group.choice.next_day"
+                  :disabled="disabled"
+                  @change="emit('nextDay', group, ($event.target as HTMLInputElement).checked)"
+                />
+                <span>
+                  Orders can close after midnight
+                  <span class="note">
+                    A closing time before the opening time is then on the next day. Otherwise the
+                    check stops at it.
+                  </span>
+                </span>
+              </label>
+            </template>
           </div>
           <fieldset v-if="wordsBelow(group, field).length" class="words" :disabled="disabled">
             <legend class="sr-only">Words for {{ labelOf(field.name) }}</legend>
@@ -162,6 +211,22 @@ const chosen = ({ choice }: Group, { name }: Field) =>
 }
 .group + .group {
   border-top: 1px solid var(--border);
+}
+.second {
+  color: var(--muted-foreground);
+}
+@container (width >= 38rem) {
+  .second {
+    text-align: right;
+  }
+  .wide {
+    grid-column: 2 / -1;
+  }
+}
+.wide {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.75rem;
 }
 .words {
   min-width: 0;

@@ -6,7 +6,7 @@ only `importer` decides what is read. What is not clear is left open, not guesse
 from collections import Counter
 
 from pos_api.schemas import FileColumn, FileField, FileLook, FileSheet, FileWord
-from pos_api.services.importer import ACCEPTED, FILES, choices, exact_columns
+from pos_api.services.importer import ACCEPTED, FILES, choices, exact_columns, holds
 from pos_api.services.tables import Unreadable, key, open_table, sheets, shown
 
 MAX_WORDS = 40  # a column with more different words is not a channel or a payment method
@@ -37,12 +37,14 @@ COLUMNS: dict[str, dict[str, str]] = {
         "order_id": _ORDER_ID,
         "opened_at": "open time, opened, opening time, open date, order time, order date, "
         "order datetime, created at, created, date time, date, açılış, açılış zamanı, "
-        "açılış saati, açılış tarihi, sipariş tarihi, sipariş zamanı, tarih saat, tarih",
+        "açılış saati, açılış tarihi, sipariş tarihi, sipariş zamanı, tarih saat, tarih, "
+        "opening date, start time, start date, check date, time, sipariş saati, saat",
         "channel": "order type, service type, sales channel, dining option, order channel, "
         "sipariş tipi, sipariş türü, servis tipi, satış kanalı, kanal",
         "status": "order status, check status, state, durum, durumu, sipariş durumu",
         "closed_at": "close time, closed, closing time, close date, paid at, payment time, "
-        "kapanış, kapanış zamanı, kapanış saati, kapanış tarihi",
+        "kapanış, kapanış zamanı, kapanış saati, kapanış tarihi, closing date, end time, "
+        "end date, payment date, ödeme saati, ödeme tarihi",
         "table": "table no, table number, table name, masa, masa no, masa adı",
         "staff": "server, waiter, server name, waiter name, staff name, employee, employee name, "
         "garson, garson adı, personel, çalışan",
@@ -141,6 +143,41 @@ def _proposals(kind: str, names: list[str]) -> dict[str, str]:
     return found
 
 
+def _with_times(
+    names: list[str], found: dict[str, str], held: dict[str, str | None]
+) -> tuple[dict[str, str], dict[str, str]]:
+    """The columns, and the column with the time for a moment that is written in two."""
+    found, times = dict(found), {}
+
+    def unused(field: str, *kinds: str) -> str | None:
+        taken = {*found.values(), *times.values()}
+        for wanted in _COLUMN_KEYS["orders"][field]:
+            same = [n for n in names if n and key(n) == wanted and held.get(n) in kinds]
+            if len(same) == 1 and same[0] not in taken:
+                return same[0]
+        return None
+
+    # First what is a time after all, so that it is not taken for the other field.
+    clocks = {
+        f: found.pop(f) for f in ("opened_at", "closed_at") if held.get(found.get(f)) == "time"
+    }
+    times.update(clocks)
+    for field in ("opened_at", "closed_at"):
+        if field not in found:
+            if not (clock := clocks.get(field) or unused(field, "time")):
+                continue
+            on = unused(field, "date", "midnight")
+            if field == "closed_at":
+                on = on or found.get("opened_at")
+            if on:
+                found[field], times[field] = on, clock
+            else:
+                times.pop(field, None)
+        elif held.get(found[field]) in ("date", "midnight") and (clock := unused(field, "time")):
+            times[field] = clock
+    return found, times
+
+
 def _looks_like(names: list[str]) -> tuple[float, str | None]:
     """The kind whose required columns are there, and which part of them."""
     parts = []
@@ -191,6 +228,7 @@ def look(kind: str, content: bytes, sheet: str | None = None) -> FileLook:
         names, rows = open_table(content, sheet)
         examples: list[list[str]] = [[] for _ in names]
         spellings: list[Counter[str] | None] = [Counter() for _ in names]
+        kinds: list[set[str | None]] = [set() for _ in names]
         total = 0
         for _, cells in rows:
             total += 1
@@ -198,6 +236,8 @@ def look(kind: str, content: bytes, sheet: str | None = None) -> FileLook:
                 text = " ".join(shown(cell).split())
                 if not text:
                     continue
+                if kind == "orders" and None not in kinds[i]:
+                    kinds[i].add(holds(cell))
                 if len(examples[i]) < EXAMPLES and text[:60] not in examples[i]:
                     examples[i].append(text[:60])
                 if (seen := spellings[i]) is not None:
@@ -218,18 +258,37 @@ def look(kind: str, content: bytes, sheet: str | None = None) -> FileLook:
             our_names=False,
         )
     with_choices = [f.name for f in fields if f.choices]
+    held = {name: _held(kinds[i]) for i, name in enumerate(names) if name}
+    matches, times = _proposals(kind, names), {}
+    if kind == "orders":
+        matches, times = _with_times(names, matches, held)
     return FileLook(
         error=None,
         rows=total,
         fields=fields,
         columns=[
-            FileColumn(name=name, examples=examples[i], words=_words(spellings[i], with_choices))
+            FileColumn(
+                name=name,
+                examples=examples[i],
+                words=_words(spellings[i], with_choices),
+                holds=held[name],
+            )
             for i, name in enumerate(names)
             if name
         ],
-        matches=_proposals(kind, names),
-        our_names=_has_required(kind, exact_columns(kind, names)),
+        matches=matches,
+        times=times,
+        our_names=_has_required(kind, exact_columns(kind, names))
+        and not times
+        and held.get(matches.get("opened_at")) != "date",
     )
+
+
+def _held(kinds: set[str | None]) -> str | None:
+    """What all cells of a column hold."""
+    if kinds == {"date", "midnight"}:
+        return "date"
+    return next(iter(kinds)) if len(kinds) == 1 else None
 
 
 def _words(spellings: Counter[str] | None, fields: list[str]) -> list[FileWord] | None:

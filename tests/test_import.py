@@ -5,7 +5,7 @@ import csv
 import io
 import json
 import zipfile
-from datetime import date, datetime
+from datetime import date, datetime, time
 from decimal import Decimal
 from pathlib import Path
 
@@ -20,7 +20,7 @@ from pos_api.db.models import Order, OrderItem, Payment
 from pos_api.db.seed import ensure_demo_data
 from pos_api.services import importer
 from pos_api.services.analytics import Data
-from pos_api.services.importer import Unclear, moment, number
+from pos_api.services.importer import Unclear, at_clock, day, moment, number
 from pos_api.services.tables import Unreadable, open_table
 from pos_mcp.server import mcp
 from pos_web.app import create_app
@@ -835,3 +835,208 @@ def as_objects(rows: list[list]) -> list[dict]:
 
 def test_a_csv_may_start_with_a_bracket():
     assert open_table(b"[item],[price]\nTea,20\n")[0] == ["[item]", "[price]"]
+
+
+# --------------------------------------------------------------------------- #
+# The date and the time in two columns
+# --------------------------------------------------------------------------- #
+
+TWO = "order_id,channel,Date,Open Time,Close Time\n"
+TWO_ROWS = "1,pickup,05.01.2026,12:00,12:40\n2,pickup,05.01.2026,23:40,{}\n"
+TWO_HOW = {
+    "columns": {"order_id": "order_id", "channel": "channel", "opened_at": "Date"},
+    "times": {"opened_at": "Open Time"},
+}
+ONE_DAY = {
+    "columns": {**TWO_HOW["columns"], "closed_at": "Date"},
+    "times": {"opened_at": "Open Time", "closed_at": "Close Time"},
+}
+
+
+def moments(client) -> list[tuple]:
+    orders = [client.get(f"/orders/{n}").json() for n in (1, 2)]
+    return [
+        tuple(o[k] and o[k][:16].replace("T", " ") for k in ("opened_at", "closed_at"))
+        for o in orders
+    ]
+
+
+@pytest.mark.parametrize(
+    ("written", "meant"),
+    [
+        ("9:05", time(9, 5)),
+        ("19:30:15", time(19, 30, 15)),
+        ("19:30:15.000", time(19, 30, 15)),
+        ("7:30 PM", time(19, 30)),
+        ("12:10 a.m.", time(0, 10)),
+        ("24:00", None),
+        ("13:00 PM", None),
+        ("19.30", None),
+        ("2026-01-05 12:00", None),
+        (Decimal("19.3"), None),
+    ],
+)
+def test_times_of_day(written, meant):
+    if meant is not None:
+        assert at_clock(written) == meant
+        return
+    with pytest.raises(Unclear):
+        at_clock(written)
+
+
+def test_days():
+    for cell in ("2026-01-05", "05.01.2026", "2026-01-05 00:00:00", "2026-01-05T00:00"):
+        assert day(cell) == date(2026, 1, 5)
+    assert day(datetime(2026, 1, 5)) == day(date(2026, 1, 5)) == date(2026, 1, 5)
+    for cell in ("03/04/2026", "2026-02-30", "05.01.26", "2026-01-05 12:00", "12:00", Decimal(1)):
+        with pytest.raises(Unclear):
+            day(cell)
+
+
+@pytest.mark.parametrize(
+    ("header", "row", "columns", "times"),
+    [
+        (
+            "Date,Time",
+            "05.01.2026,12:00",
+            {"opened_at": "Date"},
+            {"opened_at": "Time"},
+        ),
+        (
+            "Date,Open Time,Close Time",
+            "05/01/2026,12:00,13:00",
+            {"opened_at": "Date", "closed_at": "Date"},
+            {"opened_at": "Open Time", "closed_at": "Close Time"},
+        ),
+        (
+            "Açılış Tarihi,Açılış Saati,Kapanış Tarihi,Kapanış Saati",
+            "05.01.2026,12:00,05.01.2026,13:00",
+            {"opened_at": "Açılış Tarihi", "closed_at": "Kapanış Tarihi"},
+            {"opened_at": "Açılış Saati", "closed_at": "Kapanış Saati"},
+        ),
+        ("Tarih,Saat", "2026-01-05 00:00,12:00", {"opened_at": "Tarih"}, {"opened_at": "Saat"}),
+        (
+            "Open Time,Close Time",
+            "2026-01-05 12:00,13:00",
+            {"opened_at": "Open Time", "closed_at": "Open Time"},
+            {"closed_at": "Close Time"},
+        ),
+        ("Date,Clock", "05.01.2026,12:00", {"opened_at": "Date"}, {}),  # not clear
+        ("Open Time,Other", "12:00,x", {}, {}),  # a time, and no day
+        ("Open Time,Date", "2026-01-05 12:00,05.01.2026", {"opened_at": "Open Time"}, {}),
+    ],
+)
+def test_days_and_times_are_paired(client, header, row, columns, times):
+    seen = look(client, "orders", f"Check No,Type,{header}\n1,x,{row}\n")
+    assert {k: v for k, v in seen["matches"].items() if k.endswith("_at")} == columns
+    assert seen["times"] == times and not seen["our_names"]
+
+
+def test_our_own_names_with_a_separate_time(client):
+    both = look(client, "orders", "order_id,opened_at,channel,Time\n1,2026-01-05,pickup,12:00\n")
+    assert both["times"] == {"opened_at": "Time"} and not both["our_names"]
+    assert look(client, "orders", ORDERS)["our_names"]
+
+
+def two_columns(client, closing="23:55", how=ONE_DAY, rows=TWO_ROWS, **more) -> dict:
+    return send(client, orders={"o.csv": TWO + rows.format(closing)}, o={**how, **more})
+
+
+def test_a_day_and_its_times_are_joined(client):
+    assert two_columns(client)["ok"]
+    assert moments(client) == [
+        ("2026-01-05 12:00", "2026-01-05 12:40"),
+        ("2026-01-05 23:40", "2026-01-05 23:55"),
+    ]
+
+
+def test_closing_after_midnight_is_asked_and_told(client):
+    report = two_columns(client, "00:25")
+    [problem] = report["problems"]
+    assert "1 order closes before the opening time, e.g. 23:40 to 00:25" in problem["message"]
+    assert (problem["file"], problem["row"], problem["their_column"]) == ("o.csv", 3, "Close Time")
+    report = two_columns(client, "00:25", next_day=True)
+    assert report["ok"] and "1 order closed after midnight" in " ".join(report["warnings"])
+    assert moments(client)[1] == ("2026-01-05 23:40", "2026-01-06 00:25")
+    # A typing mistake is not a night of 23 hours.
+    report = two_columns(client, "23:30", next_day=True)
+    assert "more than 12 hours" in report["problems"][0]["message"]
+
+
+@pytest.mark.parametrize(
+    ("rows", "column", "said"),
+    [
+        ("1,pickup,,12:00,\n", "Date", "Empty"),
+        ("1,pickup,05.01.2026,,\n", "Open Time", "Empty"),
+        ("1,pickup,03/04/2026,12:00,\n", "Date", "could be swapped"),
+        ("1,pickup,05.01.2026,noon,\n", "Open Time", "not a time"),
+        ("1,pickup,05.01.2026 11:00,12:00,\n", "Date", "has a time already"),
+        ("1,pickup,05.01.2999,12:00,\n", "Date", "in the future"),
+    ],
+)
+def test_problems_with_two_columns(client, rows, column, said):
+    problem = two_columns(client, how=TWO_HOW, rows=rows)["problems"][0]
+    assert said in problem["message"]
+    assert (problem["row"], problem["their_column"]) == (2, column)
+
+
+def test_an_order_without_a_closing_time(client):
+    report = two_columns(client, "")
+    assert report["ok"] and "closed_at is empty in 1 of 2 orders." in report["warnings"]
+
+
+def test_a_closing_day_of_its_own(client):
+    orders = "order_id,channel,Day,From,Till,To\n1,pickup,05.01.2026,23:40,06.01.2026,00:25\n"
+    orders += "2,pickup,05.01.2026,12:00,,\n"
+    how = {
+        "columns": {**TWO_HOW["columns"], "opened_at": "Day", "closed_at": "Till"},
+        "times": {"opened_at": "From", "closed_at": "To"},
+    }
+    assert send(client, orders={"o.csv": orders}, o=how)["ok"]
+    assert moments(client)[0] == ("2026-01-05 23:40", "2026-01-06 00:25")
+    assert moments(client)[1][1] is None
+    half = send(client, orders={"o.csv": orders.replace(",06.01.2026,", ",,")}, o=how)
+    assert half["problems"][0]["their_column"] == "Till"
+
+
+def test_seconds_do_not_make_a_night(client):
+    how = {
+        "columns": {**TWO_HOW["columns"], "opened_at": "At", "closed_at": "At"},
+        "times": {"closed_at": "To"},
+    }
+    orders = "order_id,channel,At,To\n1,pickup,2026-01-05 12:00:30,12:00\n"
+    orders += "2,pickup,2026-01-05 13:00:30,13:20\n"
+    assert send(client, orders={"o.csv": orders}, o=how)["ok"]
+
+
+def test_excel_and_json_with_a_separate_time(client):
+    rows = [
+        ["order_id", "channel", "Date", "Open Time"],
+        [1, "pickup", date(2026, 1, 5), time(12, 0)],
+        [2, "pickup", datetime(2026, 1, 6), "7:30 PM"],
+    ]
+    book = xlsx(a=rows)
+    seen = look(client, "orders", book)
+    assert seen["times"] == {"opened_at": "Open Time"}
+    expected = [("2026-01-05 12:00", None), ("2026-01-06 19:30", None)]
+    assert send(client, orders={"o.xlsx": book}, o=TWO_HOW)["ok"] and moments(client) == expected
+    flat = json.dumps(as_objects(rows), default=str)
+    assert send(client, orders={"o.json": flat}, o=TWO_HOW)["ok"] and moments(client) == expected
+
+
+@pytest.mark.parametrize(
+    "how",
+    [
+        {**TWO_HOW, "times": {"channel": "Open Time"}},
+        {**TWO_HOW, "times": {"closed_at": "Close Time"}},
+    ],
+)
+def test_a_time_for_nothing_is_refused(client, how):
+    body = pack(orders={"o.csv": TWO + TWO_ROWS.format("")}, o=how)
+    assert client.post("/data/import", json=body).status_code in (400, 422)
+
+
+def test_a_time_column_is_used_once(client):
+    how = {**ONE_DAY, "times": {"opened_at": "Open Time", "closed_at": "Open Time"}}
+    said = two_columns(client, how=how)["problems"][0]["message"]
+    assert "is used for the time of opened_at and the time of closed_at" in said
