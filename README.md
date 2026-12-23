@@ -194,6 +194,8 @@ server. With a model in LM Studio, the default, nothing leaves your computer.
 - Every tool call is listed in the answer; open it to see the arguments and the result.
 - Cancelling, voiding, payments and stock purchases show an Approve / Decline card. The
   click goes to the MCP server as an elicitation answer: the model cannot approve for you.
+- If the page is closed or reloaded before an answer is complete, the chat still shows what you
+  approved, and warns you instead of offering "Ask again" when the action may have been done.
 - **Other models:** on the Models page, add Anthropic, OpenAI, Google Gemini, Groq, OpenRouter,
   Ollama or any OpenAI-compatible server, test the connection and pick a model. Your questions
   and the restaurant data needed to answer them are then sent to that provider.
@@ -204,21 +206,27 @@ server. With a model in LM Studio, the default, nothing leaves your computer.
 - **Data page:** see what the database holds, replace it with new demo data (30 days to a
   year), and choose whether old demo data is replaced on start. Replacing deletes everything,
   including orders you made in the chat; the page asks first.
-- **Figures beside the chat:** revenue, best sellers, busiest day and orders of last week, read
-  from the POS reports without the model. If your own data ends earlier, its last week is shown.
+- **Figures beside the chat:** revenue, the ten best sellers, busiest day and orders of last week,
+  read from the POS reports without the model. If your own data ends earlier, its last week is shown.
   On small screens a button opens them.
 - **Theme:** dark; switch to light at the bottom left. The browser remembers it.
-- **Charts:** rankings, days, hours and weekdays are also drawn below the answer. A chart uses the
-  figures the tool returned, not the model's words; if it is unclear what to draw, there is none.
+- **Charts:** rankings (the first ten), days, hours and weekdays are also drawn below the answer.
+  A chart uses the figures the tool returned, not the model's words; if it is unclear what to draw,
+  there is none.
 - **Earlier chats** are listed on the left. They are stored unencrypted in your browser (the last
   100), with the questions, answers and tool results; delete one or all of them there. The server
   remembers a chat only while it runs: after a restart, older chats can be read but not continued.
 
 ### Your own data
 
-The Data page of the web chat replaces the demo data with your own menu and orders. It takes
-three CSV files with these column names in the first row
-([examples](web/public/examples)):
+The Data page of the web chat replaces the demo data with your own menu and orders:
+
+1. Export three CSV files from your POS, with the column names below in the first row
+   ([examples](web/public/examples)).
+2. Under "Use your own data", drop each file on its box (Menu, Orders, Order lines) or click the
+   box to choose it. A box turns green when it has a file.
+3. Click **Check the files** and compare the number of orders and the paid sales with your POS.
+4. Click **Delete and use my data**. Until then nothing has changed.
 
 | File | Required | Optional |
 |---|---|---|
@@ -226,6 +234,8 @@ three CSV files with these column names in the first row
 | Orders | `order_id`, `opened_at`, `channel` (dine_in, pickup, delivery) | `status` (paid, cancelled), `closed_at`, `table`, `staff`, `customer`, `payment_method`, `source`, `discount`, `discount_reason`, `tip`, `guest_count`, `total` (only compared) |
 | Order lines | `order_id`, `item`, `quantity`, `unit_price` | `options`, `voided` (yes/no), `void_reason` |
 
+- `payment_method`: `cash`, `credit_card`, `meal_voucher`, `apple_pay` or `google_pay`. `source`:
+  `in_store`, `phone`, `website`, `mobile_app`, `yemeksepeti`, `getir` or `trendyol`.
 - Times are the restaurant's local time: `2026-12-22 19:30` or `22.12.2026 19:30`. Comma or
   semicolon files, decimal commas and files saved by Excel on Windows work.
 - The files are checked first. Every problem is listed with its row and column, and nothing
